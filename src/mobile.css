@@ -111,13 +111,12 @@
   /* When WorkQuickEditor is open on mobile:
      Shrink #canvas-stage height so the live canvas fits 100% cleanly in the visible top half of the screen! */
   main[data-work-editor-open="true"] #canvas-stage {
-    height: calc(100dvh - 54px - 60px - min(46vh, 420px) - env(safe-area-inset-bottom, 0px)) !important;
-    max-height: calc(100dvh - 54px - 60px - min(46vh, 420px) - env(safe-area-inset-bottom, 0px)) !important;
+    height: calc(100% - min(46vh, 420px)) !important;
+    max-height: calc(100% - min(46vh, 420px)) !important;
     min-height: 180px !important;
     flex: none !important;
     width: 100% !important;
     overflow: hidden !important;
-    transition: height 0.25s cubic-bezier(0.16, 1, 0.3, 1), max-height 0.25s cubic-bezier(0.16, 1, 0.3, 1) !important;
   }
 
   main[data-work-editor-open="true"] #canvas-viewport {
@@ -200,7 +199,8 @@
 
 /* ─── Editor on phones ─── */
 @media (max-width: 767px) {
-  #graphics-engine-app main {
+  /* Room for the fixed tool rail, which only exists while editing a template. */
+  #graphics-engine-app[data-template-editing="true"] main {
     padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
   }
 
@@ -262,10 +262,33 @@
     z-index: 40;
   }
   #graphics-engine-app .workspace-canvas-zoom > span { min-width: 36px; font-size: 10px; }
-  #graphics-engine-app .workspace-canvas-zoom button { padding: 6px; min-width: 32px; min-height: 32px; }
+  #graphics-engine-app .workspace-canvas-zoom button { padding: 6px; }
 
   /* "Şablon düzenleniyor" hint is noise on a phone; keep back button + name. */
-  #graphics-engine-app .production-editor-actions { padding: 6px 12px; min-height: 42px; }
+  #graphics-engine-app .production-editor-actions { padding: 6px 12px; min-height: 53px; }
+
+  /* Template editing: inspector / tool drawer share the screen with the canvas instead of covering it. */
+  #graphics-engine-app main[data-template-sheet-open="true"] .workspace-tool-drawer,
+  #graphics-engine-app main[data-template-sheet-open="true"] .workspace-inspector[data-selected="true"] {
+    height: auto !important;
+    max-height: min(46vh, 420px) !important;
+  }
+  #graphics-engine-app main[data-template-sheet-open="true"] #canvas-stage {
+    flex: none !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    height: calc(100% - min(46vh, 420px)) !important;
+    min-height: 170px !important;
+    overflow: hidden !important;
+  }
+  #graphics-engine-app main[data-template-sheet-open="true"] .workspace-filmstrip,
+  #graphics-engine-app main[data-template-sheet-open="true"] .workspace-canvas-zoom { display: none !important; }
+
+  /* Quick editor sheet: every control reachable with a finger (44px guideline, 40px minimum). */
+  #graphics-engine-app .work-quick-editor button { min-height: 40px; min-width: 40px; }
+
+  /* Zoom pill: real tap targets. */
+  #graphics-engine-app .workspace-canvas-zoom button { min-width: 40px !important; min-height: 40px !important; }
 }
 
 /* ─── Mobile Modals & Dialogs Responsiveness ─── */
@@ -277,16 +300,36 @@
     padding: 8px 6px !important;
   }
   .ws-profile-dialog,
-  .workspace-export-dialog,
   .production-dialog,
   .ap-dialog-card {
     max-height: calc(100dvh - 28px) !important;
     overflow-y: auto !important;
     -webkit-overflow-scrolling: touch;
     border-radius: 20px !important;
-    padding: 18px !important;
-    width: 95vw !important;
-    max-width: 95vw !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  /* Export dialog: a bottom sheet with its own section padding (no double padding). */
+  .workspace-export-backdrop { align-items: flex-end !important; padding: 0 !important; }
+  .workspace-export-dialog {
+    max-width: 100% !important;
+    max-height: calc(100dvh - 24px) !important;
+    border-radius: 20px 20px 0 0 !important;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .workspace-export-dialog > div:first-child { padding: 14px 16px !important; }
+  .workspace-export-dialog > div:nth-child(2) { padding: 16px !important; }
+  .workspace-export-dialog > div:last-child { padding: 14px 16px 18px !important; }
+}
+
+/* ─── Phones: 16px form text stops iOS Safari from zooming in on focus ─── */
+@media (max-width: 767px) {
+  #graphics-engine-app input:not([type="range"]):not([type="color"]):not([type="checkbox"]):not([type="radio"]):not(.tpl-share-input),
+  #graphics-engine-app textarea,
+  #graphics-engine-app select,
+  .ap-dialog-card input, .ap-dialog-card textarea, .ap-dialog-card select {
+    font-size: 16px;
   }
 }
 

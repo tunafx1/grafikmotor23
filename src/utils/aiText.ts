@@ -45,7 +45,8 @@ export async function requestAiText(payload: {fields:{id:string}[]; [key:string]
   }
   if (!response.ok || !data.success || data.isFallback) {
     if (response.status === 401 || data?.reason === 'auth_required' || data?.reason === 'invalid_auth_token') {
-      throw new Error(data?.error || 'Yapay zeka özelliklerini kullanmak için lütfen oturum açın.');
+      // Flagged so batch production can stop instead of repeating the same failing request per page.
+      throw Object.assign(new Error(data?.error || 'Yapay zeka özelliklerini kullanmak için lütfen oturum açın.'), { authRequired: true });
     }
     throw new Error(data.error || 'AI metni üretemedi. Mevcut içerik korundu.');
   }

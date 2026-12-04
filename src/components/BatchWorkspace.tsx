@@ -125,7 +125,8 @@ function usePointerCardReorder(opts: {
 
 export type WorkspaceScreen = 'create' | 'results' | 'works' | 'templates' | 'editor';
 export function ProductionNavigation({ screen, disabled, onChange }: { screen: WorkspaceScreen; disabled: boolean; onChange: (screen: WorkspaceScreen) => void }) {
-  const primaryScreen = screen === 'results' || screen === 'editor' ? null : screen;
+  // Results of a fresh run belong to "Toplu Oluştur"; the editor keeps no tab highlighted.
+  const primaryScreen = screen === 'results' ? 'create' : screen === 'editor' ? null : screen;
   return (
     <nav className="production-nav" aria-label="Çalışma alanı">
       <div className="production-nav-left">
@@ -217,7 +218,16 @@ export function BatchWorkspace(p: {
     const result = await p.onGenerate(source, photos, brief, aiMode ? undefined : effectiveManualTexts);
     // AI could not write every page: nothing was saved; continue by hand with what AI did write.
     if (result?.aiFailed) {
-      setManualTexts(mergeManualTexts(blankGroups, result.texts));
+      // Keep what the user already typed; only fill in fields AI actually wrote.
+      setManualTexts(old => {
+        const next: ManualTexts = { ...old };
+        for (const [pageId, fields] of Object.entries(result.texts || {})) {
+          for (const [fieldId, value] of Object.entries(fields || {})) {
+            if (typeof value === 'string' && value.trim()) next[pageId] = { ...next[pageId], [fieldId]: value };
+          }
+        }
+        return next;
+      });
       setAiMode(false);
     }
   };

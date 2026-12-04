@@ -42,6 +42,7 @@ import {
   MoveHorizontal
 } from 'lucide-react';
 import { DesignTemplate, Region, FixedElement, TextStyle, TextRole } from '../types';
+import { primaryFontFamily } from '../canvasRenderer';
 import { IMAGE_ACCEPT, normalizeImageFile } from '../utils/heicUtils';
 
 const TEXT_ROLE_OPTIONS: {value: TextRole; label: string}[] = [
@@ -495,17 +496,28 @@ function ElementAlignmentSection({
   );
 }
 
+// Values are bare family names, the same form stored in templates; every family
+// here is loaded from Google Fonts in index.html.
 const FONT_OPTIONS = [
-  { label: 'Varsayılan (Inter)', value: 'Inter, sans-serif' },
-  { label: 'Modern (Outfit)', value: 'Outfit, sans-serif' },
-  { label: 'Gövde (Roboto)', value: 'Roboto, sans-serif' },
-  { label: 'Başlık (Montserrat)', value: 'Montserrat, sans-serif' },
-  { label: 'Display (Space Grotesk)', value: "'Space Grotesk', sans-serif" },
-  { label: 'Zarif (Playfair)', value: "'Playfair Display', serif" },
-  { label: 'Şık (Plus Jakarta)', value: "'Plus Jakarta Sans', sans-serif" },
-  { label: 'Kondanse (Oswald)', value: 'Oswald, sans-serif' },
-  { label: 'Modern (Poppins)', value: 'Poppins, sans-serif' }
+  { label: 'Varsayılan (Inter)', value: 'Inter' },
+  { label: 'Modern (Outfit)', value: 'Outfit' },
+  { label: 'Gövde (Roboto)', value: 'Roboto' },
+  { label: 'Başlık (Montserrat)', value: 'Montserrat' },
+  { label: 'Display (Space Grotesk)', value: 'Space Grotesk' },
+  { label: 'Zarif (Playfair)', value: 'Playfair Display' },
+  { label: 'Klasik (Lora)', value: 'Lora' },
+  { label: 'Şık (Plus Jakarta)', value: 'Plus Jakarta Sans' },
+  { label: 'Kondanse (Oswald)', value: 'Oswald' },
+  { label: 'Modern (Poppins)', value: 'Poppins' },
+  { label: 'Geniş (Syne)', value: 'Syne' },
+  { label: 'Anıtsal (Cinzel)', value: 'Cinzel' },
+  { label: 'Kod (JetBrains Mono)', value: 'JetBrains Mono' },
 ];
+
+function fontOptionValue(fontFamily?: string): string {
+  const family = primaryFontFamily(fontFamily);
+  return FONT_OPTIONS.find(option => option.value.toLowerCase() === family.toLowerCase())?.value || family;
+}
 
 export function RightInspectorPanel(props: RightInspectorPanelProps) {
   const {
@@ -888,40 +900,6 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
                 )}
               </div>
 
-              <div className="space-y-1.5">
-                <label htmlFor={`text-role-${r.id}`} className="block text-[11px] font-bold uppercase tracking-wider text-[rgba(255,255,255,0.7)]">
-                  AI metin kategorisi
-                </label>
-                <select
-                  id={`text-role-${r.id}`}
-                  value={r.textRole || 'normal'}
-                  onChange={event => onUpdateRegionProps(r.id, {textRole: event.target.value as TextRole})}
-                  className="w-full cursor-pointer rounded-xl border border-[rgba(255,255,255,0.1)] bg-[#1D1D1F] px-3 py-2 text-xs text-white outline-none transition focus:border-[#FF6B1A]"
-                >
-                  {TEXT_ROLE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
-                <p className="text-[10px] leading-relaxed text-[rgba(255,255,255,0.4)]">
-                  AI bu alanı üretirken seçilen içerik türünün genel kurallarını uygular.
-                </p>
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor={`text-ai-prompt-${r.id}`} className="block text-[11px] font-bold uppercase tracking-wider text-[rgba(255,255,255,0.7)]">
-                  Bu alana özel AI komutu
-                </label>
-                <textarea
-                  id={`text-ai-prompt-${r.id}`}
-                  rows={3}
-                  value={r.aiPrompt || ''}
-                  onChange={event => onUpdateRegionProps(r.id, {aiPrompt: event.target.value})}
-                  placeholder="Örn: Bu alan için kısa, dikkat çekici ve emoji içermeyen bir başlık üret."
-                  className="w-full bg-[#1D1D1F] border border-[rgba(255,255,255,0.1)] rounded-xl px-3 py-2 text-[12px] text-white focus:outline-none focus:border-[#FF6B1A] focus:ring-2 focus:ring-[#FF6B1A]/20 transition resize-y leading-relaxed"
-                />
-                <p className="text-[10px] leading-relaxed text-[rgba(255,255,255,0.4)]">
-                  Buraya yazılan komut, genel kuralların önüne geçer ve sadece bu alan için AI üretiminde kullanılır.
-                </p>
-              </div>
-
               {/* Text Input Content */}
               <div className="space-y-1.5">
                 <label className="text-[11px] font-bold text-[rgba(255,255,255,0.7)] uppercase tracking-wider block">
@@ -949,10 +927,13 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
                 {/* Font Family Dropdown */}
                 {handleRegionTextStyleChange && (
                   <select
-                    value={style.fontFamily || 'Inter, sans-serif'}
+                    value={fontOptionValue(style.fontFamily)}
                     onChange={(e) => handleRegionTextStyleChange(r.id, 'fontFamily', e.target.value)}
                     className="w-full bg-[#1D1D1F] border border-[rgba(255,255,255,0.1)] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#FF6B1A] transition cursor-pointer"
                   >
+                    {!FONT_OPTIONS.some(font => font.value === fontOptionValue(style.fontFamily)) && (
+                      <option value={fontOptionValue(style.fontFamily)} className="bg-[#252528] text-white">{fontOptionValue(style.fontFamily)}</option>
+                    )}
                     {FONT_OPTIONS.map(font => (
                       <option key={font.value} value={font.value} className="bg-[#252528] text-white">
                         {font.label}
@@ -1063,6 +1044,48 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
                   </div>
                 </div>
               </div>
+
+              {/* AI options: rarely changed, so they sit below content and typography. */}
+              <details className="group rounded-xl border border-[rgba(255,255,255,0.08)] bg-[#1D1D1F]/70">
+                <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-[rgba(255,255,255,0.75)]">
+                  AI Ayarları <ChevronDown size={13} className="transition group-open:rotate-180" />
+                </summary>
+                <div className="space-y-3 border-t border-[rgba(255,255,255,0.07)] p-3">
+                  <div className="space-y-1.5">
+                    <label htmlFor={`text-role-${r.id}`} className="block text-[11px] font-bold uppercase tracking-wider text-[rgba(255,255,255,0.7)]">
+                      AI metin kategorisi
+                    </label>
+                    <select
+                      id={`text-role-${r.id}`}
+                      value={r.textRole || 'normal'}
+                      onChange={event => onUpdateRegionProps(r.id, {textRole: event.target.value as TextRole})}
+                      className="w-full cursor-pointer rounded-xl border border-[rgba(255,255,255,0.1)] bg-[#1D1D1F] px-3 py-2 text-xs text-white outline-none transition focus:border-[#FF6B1A]"
+                    >
+                      {TEXT_ROLE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    </select>
+                    <p className="text-[10px] leading-relaxed text-[rgba(255,255,255,0.4)]">
+                      AI bu alanı üretirken seçilen içerik türünün genel kurallarını uygular.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor={`text-ai-prompt-${r.id}`} className="block text-[11px] font-bold uppercase tracking-wider text-[rgba(255,255,255,0.7)]">
+                      Bu alana özel AI komutu
+                    </label>
+                    <textarea
+                      id={`text-ai-prompt-${r.id}`}
+                      rows={3}
+                      value={r.aiPrompt || ''}
+                      onChange={event => onUpdateRegionProps(r.id, {aiPrompt: event.target.value})}
+                      placeholder="Örn: Bu alan için kısa, dikkat çekici ve emoji içermeyen bir başlık üret."
+                      className="w-full bg-[#1D1D1F] border border-[rgba(255,255,255,0.1)] rounded-xl px-3 py-2 text-[12px] text-white focus:outline-none focus:border-[#FF6B1A] focus:ring-2 focus:ring-[#FF6B1A]/20 transition resize-y leading-relaxed"
+                    />
+                    <p className="text-[10px] leading-relaxed text-[rgba(255,255,255,0.4)]">
+                      Buraya yazılan komut, genel kuralların önüne geçer ve sadece bu alan için AI üretiminde kullanılır.
+                    </p>
+                  </div>
+                </div>
+              </details>
 
               <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-[#1D1D1F]/70 p-3">
                 <label className="flex items-center justify-between gap-2 text-[10px] text-white/65">Metin arka planı

@@ -134,6 +134,7 @@ export async function generateBatchTexts(template: DesignTemplate, pages: any[],
   prepareImage?: (source: string) => Promise<string | undefined>;
 }) {
   const output: any[] = [];
+  options.onProgress(0, pages.length);
   for (const [index, page] of pages.entries()) {
     if (options.signal.aborted) throw new Error('Üretim iptal edildi.');
     if (options.retryOnly && !page.productionError) { output.push(page); continue; }
@@ -158,6 +159,12 @@ export async function generateBatchTexts(template: DesignTemplate, pages: any[],
         ? 'Yapay zeka yanıt süresi aşıldı (zaman aşımı). Lütfen yeniden deneyin.'
         : rawMessage;
       output.push({ ...page, productionError: friendlyMessage });
+      // Signed-out / invalid session: every remaining request would fail the same way.
+      if ((error as { authRequired?: boolean })?.authRequired) {
+        for (const rest of pages.slice(index + 1)) output.push({ ...rest, productionError: friendlyMessage });
+        options.onProgress(pages.length, pages.length);
+        break;
+      }
     }
     options.onProgress(index + 1, pages.length);
   }

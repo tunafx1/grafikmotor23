@@ -12,7 +12,9 @@
 #graphics-engine-app :is(button,input,select,textarea):focus-visible, #graphics-engine-app [tabindex="0"]:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 3px; }
 #graphics-engine-app button { cursor: pointer; }
 #graphics-engine-app button:disabled { cursor: not-allowed; }
-#graphics-engine-app :is(input:not([type="color"]):not([type="range"]):not([type="file"]),textarea,select) { background: var(--ws-field); color: var(--ws-text); border-color: var(--ws-border); border-radius: 8px; min-height: 36px; font-size: 12px; }
+#graphics-engine-app :is(input:not([type="color"]):not([type="range"]):not([type="file"]),textarea,select) { background: var(--ws-field); color: var(--ws-text); border-color: var(--ws-border); border-radius: 8px; min-height: 36px; }
+/* Low-specificity default size so component classes (e.g. .tpl-share-input) can override it. */
+:where(#graphics-engine-app) :where(input:not([type="color"]):not([type="range"]):not([type="file"]),textarea,select) { font-size: 12px; }
 #graphics-engine-app :is(input,textarea)::placeholder { color: var(--ws-muted); opacity: .85; }
 #graphics-engine-app input[type="range"] { accent-color: #FF6B1A; }
 #graphics-engine-app [class*="text-[rgba(255,255,255,0.95)]"] { color: var(--ws-text); }

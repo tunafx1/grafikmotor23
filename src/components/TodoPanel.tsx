@@ -68,14 +68,14 @@ export function TodoPanel({ isOpen, onClose, todos, addTodo, toggleTodo, updateT
           <div className="flex items-center justify-between gap-2 border-b border-[rgba(255,255,255,0.08)] px-4 py-3">
             <div>
               <h3 className="text-[13px] font-bold text-white">Yapılacaklar</h3>
-              <p className="mt-0.5 text-[10px] capitalize text-[rgba(255,255,255,0.35)]">
+              <p className="mt-0.5 text-[11px] capitalize text-[rgba(255,255,255,0.35)]">
                 {new Date().toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', weekday: 'long' })}
               </p>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[rgba(255,255,255,0.5)] transition hover:bg-white/10 hover:text-white"
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-[rgba(255,255,255,0.5)] transition hover:bg-white/10 hover:text-white"
               aria-label="Kapat"
             >
               <X size={14} />
@@ -97,7 +97,7 @@ export function TodoPanel({ isOpen, onClose, todos, addTodo, toggleTodo, updateT
                 type="button"
                 onClick={submitDraft}
                 disabled={!draft.trim()}
-                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-[#FF6B1A] text-white transition hover:opacity-90 disabled:opacity-30"
+                className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-[#FF6B1A] text-white transition hover:opacity-90 disabled:opacity-30"
                 aria-label="Ekle"
               >
                 <Plus size={15} />
@@ -126,7 +126,7 @@ export function TodoPanel({ isOpen, onClose, todos, addTodo, toggleTodo, updateT
                 key={key}
                 type="button"
                 onClick={() => setFilter(key)}
-                className={`cursor-pointer rounded-full px-2.5 py-1 text-[10px] font-semibold transition ${
+                className={`cursor-pointer rounded-full px-3 py-2 text-[12px] font-semibold transition ${
                   filter === key ? 'bg-[#FF6B1A] text-white' : 'text-[rgba(255,255,255,0.45)] hover:bg-white/5 hover:text-white'
                 }`}
               >
@@ -138,7 +138,7 @@ export function TodoPanel({ isOpen, onClose, todos, addTodo, toggleTodo, updateT
           {/* List */}
           <div className="flex-1 space-y-1 overflow-y-auto px-2 pb-2">
             {visible.length === 0 && (
-              <p className="px-3 py-6 text-center text-[11px] leading-relaxed text-[rgba(255,255,255,0.3)]">
+              <p className="px-3 py-6 text-center text-[12px] leading-relaxed text-[rgba(255,255,255,0.3)]">
                 {filter === 'done' ? 'Henüz tamamlanan görev yok.' : filter === 'pending' ? 'Bekleyen görev yok.' : 'Henüz görev eklenmedi.'}
               </p>
             )}
@@ -214,13 +214,13 @@ export function TodoPanel({ isOpen, onClose, todos, addTodo, toggleTodo, updateT
                   </div>
 
                   <div className="todo-touch-reveal flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
-                    <button type="button" onClick={() => moveTodo(item.id, 'up')} className="todo-icon-btn flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[rgba(255,255,255,0.35)] hover:bg-white/10 hover:text-white" aria-label="Yukarı taşı">
+                    <button type="button" onClick={() => moveTodo(item.id, 'up')} className="todo-icon-btn flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-[rgba(255,255,255,0.35)] hover:bg-white/10 hover:text-white" aria-label="Yukarı taşı">
                       <ChevronUp size={13} />
                     </button>
-                    <button type="button" onClick={() => moveTodo(item.id, 'down')} className="todo-icon-btn flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[rgba(255,255,255,0.35)] hover:bg-white/10 hover:text-white" aria-label="Aşağı taşı">
+                    <button type="button" onClick={() => moveTodo(item.id, 'down')} className="todo-icon-btn flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-[rgba(255,255,255,0.35)] hover:bg-white/10 hover:text-white" aria-label="Aşağı taşı">
                       <ChevronDown size={13} />
                     </button>
-                    <button type="button" onClick={() => deleteTodo(item.id)} className="todo-icon-btn flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[rgba(255,255,255,0.35)] hover:bg-red-500/15 hover:text-red-300" aria-label="Sil">
+                    <button type="button" onClick={() => deleteTodo(item.id)} className="todo-icon-btn flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-[rgba(255,255,255,0.35)] hover:bg-red-500/15 hover:text-red-300" aria-label="Sil">
                       <Trash2 size={12} />
                     </button>
                   </div>
@@ -235,7 +235,7 @@ export function TodoPanel({ isOpen, onClose, todos, addTodo, toggleTodo, updateT
               <button
                 type="button"
                 onClick={clearCompleted}
-                className="w-full cursor-pointer rounded-lg py-1.5 text-center text-[10px] font-semibold text-[rgba(255,255,255,0.4)] transition hover:bg-white/5 hover:text-white"
+                className="w-full cursor-pointer rounded-lg py-2.5 text-center text-[12px] font-semibold text-[rgba(255,255,255,0.4)] transition hover:bg-white/5 hover:text-white"
               >
                 Tamamlananları temizle ({doneCount})
               </button>

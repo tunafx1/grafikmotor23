@@ -3,9 +3,9 @@ import {
   AlignCenter, AlignLeft, AlignRight, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart,
   AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   Bold, ChevronLeft, ChevronRight, Image as ImageIcon, Minus, Move, Plus, Ratio, Type, Upload, X, ChevronDown, ChevronUp,
-  ArrowUp, ArrowDown, ArrowLeft as ArrowLeftIcon, ArrowRight as ArrowRightIcon, Crop, Trash2, Frame, Layers, Sparkles
+  ArrowUp, ArrowDown, ArrowLeft as ArrowLeftIcon, ArrowRight as ArrowRightIcon, Crop, Trash2, Frame, Layers, Sparkles, Eye, EyeOff, Stamp
 } from 'lucide-react';
-import type { DesignTemplate, Region } from '../types';
+import type { DesignTemplate, FixedElement, Region } from '../types';
 import { IMAGE_ACCEPT } from '../utils/heicUtils';
 
 type WorkAlignment = 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom' | 'center-both';
@@ -56,11 +56,17 @@ export function WorkQuickEditor(props: {
   pageCount?: number;
   activePageIndex?: number;
   onSelectPage?: (index: number) => void;
+  /** Logo / brand text / social handle on this page: editable and hideable per work. */
+  fixedElements?: FixedElement[];
+  hiddenElements?: string[];
+  onFixedChange?: (id: string, updates: Partial<FixedElement>) => void;
+  onToggleHidden?: (id: string) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const overlayFrameInput = useRef<HTMLInputElement>(null);
   const bgFrameInput = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const asideRef = useRef<HTMLElement>(null);
 
   const [activeTab, setActiveTab] = useState<'content' | 'ratio'>('content');
   const [frameScope, setFrameScope] = useState<'active' | 'all'>('active');
@@ -76,6 +82,9 @@ export function WorkQuickEditor(props: {
   useEffect(() => {
     if (props.selectedNodeId) {
       setActiveTab('content');
+      // A newly selected layer's controls start at the top of the sheet, not at the old scroll position.
+      asideRef.current?.scrollTo({ top: 0 });
+      asideRef.current?.querySelectorAll<HTMLElement>('.overflow-y-auto').forEach(el => { el.scrollTop = 0; });
     }
   }, [props.selectedNodeId]);
 
@@ -83,7 +92,9 @@ export function WorkQuickEditor(props: {
   const overlayFrames = allRegions.filter(region => isWorkOverlayFrameRegion(region, props.imageData));
   const editable = allRegions.filter(region => !isWorkOverlayFrameRegion(region, props.imageData) || region.id === props.selectedNodeId);
 
-  const selected = (props.selectedNodeId ? allRegions.find(region => region.id === props.selectedNodeId) : null) || editable[0] || null;
+  const editableFixed = (props.fixedElements || []).filter(el => el.type === 'text' || el.type === 'logo' || el.type === 'social');
+  const selectedFixed = props.selectedNodeId ? editableFixed.find(el => el.id === props.selectedNodeId) || null : null;
+  const selected = selectedFixed ? null : (props.selectedNodeId ? allRegions.find(region => region.id === props.selectedNodeId) : null) || editable[0] || null;
   const isOpen = !!props.selectedNodeId || !!props.forceOpenTab;
 
   const textValue = selected?.type === 'text'
@@ -228,6 +239,7 @@ export function WorkQuickEditor(props: {
   return (
     <>
       <aside
+        ref={asideRef}
         data-open={isOpen}
         className="work-quick-editor"
         aria-label="Mevcut tasarım ayarları"
@@ -247,7 +259,7 @@ export function WorkQuickEditor(props: {
               <strong className="text-xs sm:text-sm font-bold text-white truncate block">
                 {activeTab === 'ratio' ? 'Şablon & Çerçeve Ayarları' : (selected ? selected.name : 'Tasarımı Düzenle')}
               </strong>
-              <span className="text-[10px] text-[rgba(255,255,255,0.5)] block truncate">
+              <span className="text-[11px] text-[rgba(255,255,255,0.5)] block truncate">
                 Yalnızca bu çalışma düzenleniyor · Ana şablon korunur
               </span>
             </div>
@@ -318,6 +330,24 @@ export function WorkQuickEditor(props: {
             );
           })}
 
+          {editableFixed.map(el => {
+            const isSelected = activeTab === 'content' && selectedFixed?.id === el.id;
+            const isHidden = props.hiddenElements?.includes(el.id);
+            return (
+              <button
+                key={el.id}
+                type="button"
+                onClick={() => { setActiveTab('content'); props.onClearForceOpenTab?.(); props.onSelectNode(el.id); }}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer shrink-0 min-h-[34px] ${
+                  isSelected ? 'bg-[#FF6B1A] text-white shadow-md shadow-[#FF6B1A]/20' : 'bg-[#222225] text-white/70 hover:text-white hover:bg-white/10 border border-white/5'
+                } ${isHidden ? 'opacity-50 line-through' : ''}`}
+              >
+                <Stamp size={13} className="shrink-0" />
+                <span className="max-w-[100px] truncate">{el.name}</span>
+              </button>
+            );
+          })}
+
           {props.onAddRegion && (
             <button
               type="button"
@@ -366,7 +396,7 @@ export function WorkQuickEditor(props: {
                     </label>
                   </div>
                   {(props.pageCount || 1) > 1 && (
-                    <div className="flex items-center bg-black/40 p-0.5 rounded-lg border border-white/10 text-[10px]">
+                    <div className="flex items-center bg-black/40 p-0.5 rounded-lg border border-white/10 text-[11px]">
                       <button
                         type="button"
                         onClick={() => setFrameScope('active')}
@@ -430,7 +460,7 @@ export function WorkQuickEditor(props: {
                       <Plus size={14} />
                       <span>Üst Çerçeve Ekle</span>
                     </span>
-                    <span className="text-[10px] font-normal text-white/60">Şeffaf PNG Kaplama</span>
+                    <span className="text-[11px] font-normal text-white/60">Şeffaf PNG Kaplama</span>
                   </button>
 
                   <button
@@ -442,14 +472,14 @@ export function WorkQuickEditor(props: {
                       <Upload size={14} />
                       <span>Arka Plan Ekle</span>
                     </span>
-                    <span className="text-[10px] font-normal text-white/50">Sabit Zemin Görseli</span>
+                    <span className="text-[11px] font-normal text-white/50">Sabit Zemin Görseli</span>
                   </button>
                 </div>
 
                 {/* Active Overlay Frames & Background Frame List */}
                 {(overlayFrames.length > 0 || props.activeBackgroundImageUrl) ? (
                   <div className="space-y-2 pt-2 border-t border-white/10">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-white/50 block">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
                       Aktif Şablon Çerçeveleri
                     </span>
 
@@ -474,7 +504,7 @@ export function WorkQuickEditor(props: {
                             )}
                             <div className="min-w-0">
                               <strong className="text-xs font-bold text-white truncate block">{frame.name}</strong>
-                              <span className="text-[10px] text-white/45 block">Üst Çerçeve Katmanı</span>
+                              <span className="text-[11px] text-white/45 block">Üst Çerçeve Katmanı</span>
                             </div>
                           </div>
 
@@ -501,7 +531,7 @@ export function WorkQuickEditor(props: {
                           />
                           <div className="min-w-0">
                             <strong className="text-xs font-bold text-white truncate block">Arka Plan Çerçevesi</strong>
-                            <span className="text-[10px] text-white/45 block">Sabit Şablon Zemini</span>
+                            <span className="text-[11px] text-white/45 block">Sabit Şablon Zemini</span>
                           </div>
                         </div>
 
@@ -593,7 +623,7 @@ export function WorkQuickEditor(props: {
                               setActiveTab('content');
                               props.onClearForceOpenTab?.();
                             }}
-                            className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-[10px] font-semibold text-white/75 hover:text-white transition cursor-pointer"
+                            className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] font-semibold text-white/75 hover:text-white transition cursor-pointer"
                           >
                             Düzenle
                           </button>
@@ -601,7 +631,7 @@ export function WorkQuickEditor(props: {
                             <button
                               type="button"
                               onClick={() => props.onDeleteRegion!(region.id)}
-                              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FF453A]/15 hover:bg-[#FF453A]/25 text-[#FF453A] text-[10px] font-bold transition cursor-pointer"
+                              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FF453A]/15 hover:bg-[#FF453A]/25 text-[#FF453A] text-[11px] font-bold transition cursor-pointer"
                               title="Bu çerçeveyi çalışmadan kaldır"
                             >
                               <Trash2 size={11} />
@@ -650,7 +680,7 @@ export function WorkQuickEditor(props: {
                           <strong className={`text-xs font-bold ${isActive ? 'text-[#FF6B1A]' : 'text-white'}`}>
                             {name}
                           </strong>
-                          <span className="text-[10px] font-mono text-white/50">{ratio}</span>
+                          <span className="text-[11px] font-mono text-white/50">{ratio}</span>
                         </div>
                         <span className="text-[11px] font-mono text-white/60 mt-1">{width} × {height} px</span>
                       </button>
@@ -669,7 +699,7 @@ export function WorkQuickEditor(props: {
             <div className="space-y-4">
               {/* Quick Top Bar: Frame Type Badge & Remove Frame Action */}
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
-                <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
                   selected.type === 'text'
                     ? 'bg-[#FF6B1A]/15 text-[#FF6B1A]'
                     : 'bg-[#34C759]/15 text-[#34C759]'
@@ -697,7 +727,7 @@ export function WorkQuickEditor(props: {
                     <label className="text-[11px] font-bold uppercase tracking-wider text-[rgba(255,255,255,0.7)]">
                       Metin İçeriği
                     </label>
-                    <span className="text-[10px] text-white/40">{textValue.length} karakter</span>
+                    <span className="text-[11px] text-white/40">{textValue.length} karakter</span>
                   </div>
 
                   <textarea
@@ -780,7 +810,7 @@ export function WorkQuickEditor(props: {
 
                   {/* Quick Color Palette */}
                   <div className="space-y-1.5 pt-1">
-                    <label className="text-[10px] font-bold uppercase tracking-wider text-white/50 block">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
                       Yazı Rengi
                     </label>
                     <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -858,7 +888,7 @@ export function WorkQuickEditor(props: {
                       </div>
                       <input
                         type="range"
-                        min={0.5}
+                        min={1}
                         max={3}
                         step={0.05}
                         value={imgData.scale ?? 1}
@@ -902,7 +932,7 @@ export function WorkQuickEditor(props: {
                     <button
                       type="button"
                       onClick={handleRemoveBorderFromSelected}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FF453A]/15 hover:bg-[#FF453A]/25 border border-[#FF453A]/30 text-[#FF453A] text-[10px] font-bold transition cursor-pointer"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FF453A]/15 hover:bg-[#FF453A]/25 border border-[#FF453A]/30 text-[#FF453A] text-[11px] font-bold transition cursor-pointer"
                     >
                       <Trash2 size={11} />
                       <span>Çerçeveyi Kaldır</span>
@@ -911,7 +941,7 @@ export function WorkQuickEditor(props: {
                     <button
                       type="button"
                       onClick={handleAddBorderToSelected}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FF6B1A]/15 hover:bg-[#FF6B1A]/25 border border-[#FF6B1A]/40 text-[#FF6B1A] text-[10px] font-bold transition cursor-pointer"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FF6B1A]/15 hover:bg-[#FF6B1A]/25 border border-[#FF6B1A]/40 text-[#FF6B1A] text-[11px] font-bold transition cursor-pointer"
                     >
                       <Plus size={11} />
                       <span>Çerçeve Ekle</span>
@@ -938,7 +968,7 @@ export function WorkQuickEditor(props: {
 
                 {/* Border Color Swatches */}
                 <div className="space-y-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-white/50 block">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
                     Çerçeve Rengi
                   </span>
                   <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -984,7 +1014,7 @@ export function WorkQuickEditor(props: {
                         key={label}
                         type="button"
                         onClick={() => handleBorderRadiusChange(radius)}
-                        className={`py-1.5 px-2 rounded-lg border text-[10px] font-semibold transition cursor-pointer ${
+                        className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
                           currentBorderRadius === radius
                             ? 'bg-[#FF6B1A]/20 border-[#FF6B1A] text-white'
                             : 'bg-black/20 border-white/10 text-white/65 hover:text-white'
@@ -1012,7 +1042,7 @@ export function WorkQuickEditor(props: {
                   <label className="text-[11px] font-bold uppercase tracking-wider text-[rgba(255,255,255,0.7)]">
                     Konum & Hizalama
                   </label>
-                  <div className="flex items-center gap-1 bg-black/40 p-0.5 rounded-lg border border-white/10 text-[10px]">
+                  <div className="flex items-center gap-1 bg-black/40 p-0.5 rounded-lg border border-white/10 text-[11px]">
                     <button
                       type="button"
                       onClick={() => setNudgeStep(1)}
@@ -1058,11 +1088,11 @@ export function WorkQuickEditor(props: {
                     <button
                       type="button"
                       onClick={() => props.onCenter(selected.id)}
-                      className="p-1 rounded-xl border border-[#FF6B1A]/40 bg-[#FF6B1A]/10 hover:bg-[#FF6B1A]/20 text-[#FF6B1A] flex flex-col items-center justify-center text-[10px] font-bold transition active:scale-95 cursor-pointer min-h-[40px]"
+                      className="p-1 rounded-xl border border-[#FF6B1A]/40 bg-[#FF6B1A]/10 hover:bg-[#FF6B1A]/20 text-[#FF6B1A] flex flex-col items-center justify-center text-[11px] font-bold transition active:scale-95 cursor-pointer min-h-[40px]"
                       title="Tuvalin Tam Ortasına Al"
                     >
                       <AlignCenter size={14} />
-                      <span className="text-[9px] mt-0.5">Ortala</span>
+                      <span className="text-[11px] mt-0.5">Ortala</span>
                     </button>
 
                     <button
@@ -1157,7 +1187,7 @@ export function WorkQuickEditor(props: {
                 {showCoords && (
                   <div className="grid grid-cols-4 gap-2 pt-2 animate-fade-in">
                     {([['X', 'x'], ['Y', 'y'], ['En', 'width'], ['Boy', 'height']] as const).map(([label, key]) => (
-                      <label key={key} className="text-[10px] text-white/60 block">
+                      <label key={key} className="text-[11px] text-white/60 block">
                         {label}
                         <input
                           type="number"
@@ -1176,7 +1206,47 @@ export function WorkQuickEditor(props: {
             </div>
           )}
 
-          {activeTab === 'content' && !selected && (
+          {activeTab === 'content' && selectedFixed && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/10 text-white/80">Sabit öğe · {selectedFixed.name}</span>
+                {props.onToggleHidden && (
+                  <button type="button" onClick={() => props.onToggleHidden!(selectedFixed.id)}
+                    className="flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-white/80 cursor-pointer">
+                    {props.hiddenElements?.includes(selectedFixed.id) ? <><Eye size={14}/> Göster</> : <><EyeOff size={14}/> Gizle</>}
+                  </button>
+                )}
+              </div>
+              {selectedFixed.type !== 'logo' || !/^(data:|https?:|blob:)/.test(selectedFixed.content || '') ? (
+                <label className="block space-y-1.5">
+                  <span className="text-[12px] font-semibold text-white/70">Metin</span>
+                  <input type="text" value={selectedFixed.content || ''} disabled={!props.onFixedChange}
+                    onChange={event => props.onFixedChange?.(selectedFixed.id, { content: event.target.value })}
+                    className="w-full rounded-xl border border-white/10 bg-[#121317] px-3 py-2.5 text-sm text-white focus:outline-none focus:border-[#FF6B1A]"/>
+                </label>
+              ) : null}
+              {selectedFixed.textStyle && props.onFixedChange && (
+                <div className="flex items-center gap-3">
+                  <label className="flex items-center gap-2 text-[12px] text-white/70">
+                    Renk
+                    <input type="color" value={/^#[0-9a-f]{6}$/i.test(selectedFixed.textStyle.color || '') ? selectedFixed.textStyle.color : '#ffffff'}
+                      onChange={event => props.onFixedChange!(selectedFixed.id, { textStyle: { ...selectedFixed.textStyle!, color: event.target.value } })}
+                      className="h-10 w-12 rounded-lg border border-white/10 bg-transparent cursor-pointer"/>
+                  </label>
+                  <div className="flex items-center gap-1 ml-auto">
+                    <button type="button" aria-label="Yazıyı küçült" onClick={() => props.onFixedChange!(selectedFixed.id, { textStyle: { ...selectedFixed.textStyle!, fontSize: Math.max(8, (selectedFixed.textStyle!.fontSize || 18) - 2) } })}
+                      className="w-10 h-10 grid place-items-center rounded-lg bg-white/5 hover:bg-white/10 text-white cursor-pointer"><Minus size={15}/></button>
+                    <span className="w-10 text-center text-xs font-mono text-white/80">{selectedFixed.textStyle.fontSize || 18}</span>
+                    <button type="button" aria-label="Yazıyı büyüt" onClick={() => props.onFixedChange!(selectedFixed.id, { textStyle: { ...selectedFixed.textStyle!, fontSize: Math.min(400, (selectedFixed.textStyle!.fontSize || 18) + 2) } })}
+                      className="w-10 h-10 grid place-items-center rounded-lg bg-white/5 hover:bg-white/10 text-white cursor-pointer"><Plus size={15}/></button>
+                  </div>
+                </div>
+              )}
+              <p className="text-[11px] text-white/50 leading-relaxed">Değişiklik yalnızca bu sayfaya uygulanır; ana şablon korunur.</p>
+            </div>
+          )}
+
+          {activeTab === 'content' && !selected && !selectedFixed && (
             <div className="p-5 text-center space-y-3 rounded-2xl bg-[#1D1D1F] border border-white/10">
               <p className="text-xs text-white/60">
                 Bu sayfada düzenlenebilir çerçeve bulunamadı. Yeni bir görsel veya metin çerçevesi ekleyebilirsiniz.

@@ -27,12 +27,12 @@ function TemplateMeta({ template }: { template: DesignTemplate }) {
 
 /** Small live thumbnail of a template for the picker. */
 const TemplateSwatch = React.memo(function TemplateSwatch({ template }: { template: DesignTemplate }) {
-  return <span className="cs-swatch"><TemplateThumbnail template={template}/></span>;
+  return <span className="cs-swatch"><TemplateThumbnail template={template} renderWidth={96}/></span>;
 });
 
 /** Floating "Kalın" button shown above a text selection inside the texts card. */
 function BoldBubble({ scopeRef }: { scopeRef: React.RefObject<HTMLElement | null> }) {
-  const [pos, setPos] = useState<{ left: number; top: number; bold: boolean } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; bold: boolean; below: boolean } | null>(null);
   useEffect(() => {
     const update = () => {
       const selection = document.getSelection();
@@ -41,7 +41,10 @@ function BoldBubble({ scopeRef }: { scopeRef: React.RefObject<HTMLElement | null
       const field = (selection.anchorNode instanceof Element ? selection.anchorNode : selection.anchorNode?.parentElement)?.closest('.rich-text-input');
       if (!field || !scope.contains(field)) { setPos(null); return; }
       const rect = selection.getRangeAt(0).getBoundingClientRect();
-      setPos({ left: rect.left + rect.width / 2, top: rect.top, bold: document.queryCommandState('bold') });
+      // Keep the bubble on screen; near the top (or on touch, where the native menu sits above) show it under the selection.
+      const below = rect.top < 64 || window.matchMedia('(pointer: coarse)').matches;
+      const left = Math.min(Math.max(rect.left + rect.width / 2, 56), window.innerWidth - 56);
+      setPos({ left, top: below ? rect.bottom : rect.top, below, bold: document.queryCommandState('bold') });
     };
     document.addEventListener('selectionchange', update);
     window.addEventListener('scroll', update, true);
@@ -51,7 +54,7 @@ function BoldBubble({ scopeRef }: { scopeRef: React.RefObject<HTMLElement | null
   return createPortal(
     <button
       type="button"
-      className={`cs-bold-bubble${pos.bold ? ' is-on' : ''}`}
+      className={`cs-bold-bubble${pos.bold ? ' is-on' : ''}${pos.below ? ' is-below' : ''}`}
       style={{ left: pos.left, top: pos.top }}
       // Keep the selection: pressing the button must not move focus out of the field.
       onMouseDown={event => event.preventDefault()}
@@ -101,12 +104,17 @@ export function CreateScreen(p: {
   const fileInput = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const textsRef = useRef<HTMLElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [fileDragOver, setFileDragOver] = useState(false);
   const fileDragDepth = useRef(0);
   // "Sayfayı temizle" asks once more before wiping the page.
   const [confirmClear, setConfirmClear] = useState(false);
+  // Errors (e.g. AI failures) must be seen even when the summary card is far below on a phone.
+  useEffect(() => {
+    if (p.error) errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [p.error]);
   useEffect(() => {
     if (!confirmClear) return;
     const timer = window.setTimeout(() => setConfirmClear(false), 4000);
@@ -162,6 +170,7 @@ export function CreateScreen(p: {
   const generateLabel = p.busy ? (p.progress || 'Hazırlanıyor…') : p.planned ? `${p.planned} tasarım oluştur` : 'Tasarımları oluştur';
   const needsBrief = p.aiMode && fields.length > 0 && !p.brief.trim();
   const canGenerate = !p.disabled && p.planned > 0 && !!source && !needsBrief;
+  const blockedReason = !photosDone ? 'Önce en az 1 fotoğraf ekle' : !source ? 'Önce bir şablon seç' : needsBrief ? 'AI için ne anlatmak istediğini yaz' : '';
 
   return (
     <div className="cs-page">
@@ -177,6 +186,8 @@ export function CreateScreen(p: {
           <Trash2 size={17}/> {confirmClear ? 'Emin misin? Temizle' : 'Sayfayı temizle'}
         </button>
       </header>
+
+      {p.error && <p ref={errorRef} className="cs-error cs-error-banner" role="alert">{p.error}</p>}
 
       <div className="cs-grid">
         <div className="cs-col cs-col-left">
@@ -272,7 +283,7 @@ export function CreateScreen(p: {
 
         <section className="cs-card cs-texts" ref={textsRef} aria-labelledby="cs-texts-title">
           <div className="cs-texts-head">
-            <StepMark n={3} active/>
+            <StepMark n={3} active={photosDone && templateDone}/>
             <div>
               <h2 id="cs-texts-title">{p.aiMode ? 'AI ile metin' : 'Metinler'}</h2>
               <p>{!source ? 'Önce bir şablon seç' : p.aiMode ? `AI, ${source.name} şablonunun metin talimatlarına göre her sayfayı yazar` : `${source.name} şablonunun metin alanları`}</p>
@@ -328,7 +339,7 @@ export function CreateScreen(p: {
               {preview && <span className="cs-muted">{preview.label}</span>}
             </div>
             <div className="cs-preview-stage">
-              {preview ? <TemplateThumbnail template={preview.template} data={preview.data as any}/> : <div className="cs-preview-empty"><Images size={22}/><span>Görsel alanı</span></div>}
+              {preview ? <TemplateThumbnail template={preview.template} data={preview.data as any} renderWidth={640}/> : <div className="cs-preview-empty"><Images size={22}/><span>Görsel alanı</span></div>}
             </div>
           </section>
 
@@ -339,7 +350,6 @@ export function CreateScreen(p: {
               {photosDone && fields.length > 0 && <div><dt>Metinler</dt><dd>{p.aiMode ? 'AI yazacak' : `${filled} / ${fields.length} dolu`}</dd></div>}
             </dl>
             <div className="cs-total"><span>Oluşturulacak tasarım</span><strong>{p.planned}</strong></div>
-            {p.error && <p className="cs-error" role="alert">{p.error}</p>}
             <button type="button" className={`cs-generate${canGenerate ? ' is-ready' : ''}`} disabled={!canGenerate} onClick={p.onGenerate}>
               <Sparkles size={18}/> {generateLabel} {canGenerate && <ArrowRight size={18}/>}
             </button>
@@ -351,7 +361,9 @@ export function CreateScreen(p: {
       </div>
 
       <div className="cs-mobile-bar">
-        <span><strong>{p.planned}</strong> tasarım</span>
+        {canGenerate || p.busy
+          ? <span><strong>{p.planned}</strong> tasarım</span>
+          : <span className="cs-mobile-reason">{blockedReason || 'Hazır değil'}</span>}
         <button type="button" className={`cs-generate${canGenerate ? ' is-ready' : ''}`} disabled={!canGenerate} onClick={p.onGenerate}>
           <Sparkles size={17}/> {generateLabel}
         </button>

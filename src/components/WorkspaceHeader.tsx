@@ -250,6 +250,7 @@ export function WorkspaceHeader(p: Props) {
               aria-busy={p.isSigningIn} 
               onClick={p.onLogin} 
               title="Giriş yap"
+              aria-label="Giriş yap"
             >
               {p.isSigningIn ? <Loader2 size={15} className="animate-spin"/> : <LogIn size={15}/>}
               <span>{p.isSigningIn ? 'Giriş yapılıyor…' : 'Giriş yap'}</span>

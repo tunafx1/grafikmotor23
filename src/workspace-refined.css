@@ -74,7 +74,7 @@
 #graphics-engine-app #canvas-viewport canvas { border-radius: 0; }
 
 #graphics-engine-app .workspace-inspector { width: 320px; background: var(--studio-panel); border-color: var(--studio-border); }
-#graphics-engine-app .workspace-inspector > div:first-of-type { height: 52px; background: var(--studio-panel); border-color: var(--studio-border); }
+#graphics-engine-app .workspace-inspector > div.h-12 { background: var(--studio-panel); border-color: var(--studio-border); }
 #graphics-engine-app .workspace-inspector > div:last-child { padding: 16px; }
 #graphics-engine-app .workspace-inspector :is(input:not([type="range"]):not([type="color"]),textarea,select) { background: var(--studio-field); border-color: var(--studio-border); border-radius: 9px; }
 #graphics-engine-app .workspace-inspector [class~="bg-[#1D1D1F]"] { background: var(--studio-field); }
@@ -140,7 +140,7 @@
 #graphics-engine-app .workspace-media-dialog { max-width: 560px; background: #1b1c21; border-color: #ffffff18; border-radius: 18px; box-shadow: 0 30px 100px #000a; }
 #graphics-engine-app .media-dialog-icon { background: #2b211b; }
 
-#graphics-engine-app .ap-dialog-backdrop { background: #07080bcc; backdrop-filter: blur(8px); }
+#graphics-engine-app .ap-dialog-backdrop { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; overflow-y: auto; background: #07080bcc; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 #graphics-engine-app .ws-profile-dialog { max-height: calc(100dvh - 40px); overflow-y: auto; border-radius: 18px !important; background: #1b1c21 !important; border-color: #ffffff18 !important; box-shadow: 0 30px 100px #000a !important; }
 
 @media (max-width: 1100px) {

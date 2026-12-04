@@ -88,16 +88,78 @@ export function tokenizeSpans(spans: TextSpan[]): Token[] {
   return tokens;
 }
 
+const GENERIC_FONT_NAMES = new Set([
+  '-apple-system', 'blinkmacsystemfont', 'system-ui', 'ui-sans-serif', 'ui-serif', 'ui-monospace',
+  'sans-serif', 'serif', 'monospace', 'cursive', 'fantasy',
+]);
+const SERIF_FONTS = new Set(['playfair display', 'lora', 'cinzel', 'merriweather', 'georgia']);
+const MONO_FONTS = new Set(['jetbrains mono']);
+const SCRIPT_FONTS = new Set(['dancing script', 'permanent marker']);
+const SANS_FALLBACK = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+/**
+ * Templates store either a bare family ("Space Grotesk") or a CSS list
+ * ("'Playfair Display', serif"). Returns the primary family name, unquoted.
+ */
+export function primaryFontFamily(fontFamily?: string): string {
+  const first = (fontFamily || '').split(',')[0].trim().replace(/^['"]+|['"]+$/g, '').trim();
+  return first || 'Inter';
+}
+
+/** CSS font-family list for canvas: the primary family quoted once, plus a fallback of the same kind. */
+export function cssFontFamily(fontFamily?: string): string {
+  const family = primaryFontFamily(fontFamily);
+  const key = family.toLowerCase();
+  // A list that starts with a system/generic name is already a valid CSS list.
+  if (GENERIC_FONT_NAMES.has(key)) return fontFamily || SANS_FALLBACK;
+  const fallback = SERIF_FONTS.has(key) ? 'Georgia, "Times New Roman", serif'
+    : MONO_FONTS.has(key) ? '"SFMono-Regular", Consolas, monospace'
+    : SCRIPT_FONTS.has(key) ? 'cursive'
+    : SANS_FALLBACK;
+  return `"${family}", ${fallback}`;
+}
+
 // Helper to construct the CSS/Canvas font string
 function getFontString(fontFamily: string, fontSize: number, isBold: boolean, isItalic: boolean, baseWeight: string = 'normal', baseStyle: string = 'normal'): string {
-  let weight = baseWeight;
+  let weight = baseWeight || 'normal';
   if (isBold) {
     weight = '900'; // Ultra bold for strong contrast
   } else if (baseWeight === 'bold') {
     weight = '700';
   }
   const style = (isItalic || baseStyle === 'italic') ? 'italic' : 'normal';
-  return `${style} ${weight} ${fontSize}px "${fontFamily}", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  return `${style} ${weight} ${fontSize}px ${cssFontFamily(fontFamily)}`;
+}
+
+/** Shrinks a single-line label until it fits the given width (never below 30% of its size). */
+function fitSingleLineFontSize(ctx: CanvasRenderingContext2D, text: string, fontFamily: string, fontSize: number, baseWeight: string | undefined, maxWidth: number): number {
+  let size = fontSize;
+  for (let i = 0; i < 4; i++) {
+    ctx.font = getFontString(fontFamily, size, baseWeight === 'bold', false, baseWeight);
+    const measured = ctx.measureText(text).width;
+    if (measured <= maxWidth || measured <= 0 || maxWidth <= 0) break;
+    size = Math.max(fontSize * 0.3, size * (maxWidth / measured) * 0.98);
+  }
+  ctx.font = getFontString(fontFamily, size, baseWeight === 'bold', false, baseWeight);
+  return size;
+}
+
+function parseHexColor(color: string): [number, number, number] | null {
+  const hex = color.trim().replace(/^#/, '');
+  if (!/^([0-9a-f]{3}|[0-9a-f]{6})$/i.test(hex)) return null;
+  const full = hex.length === 3 ? hex.split('').map(c => c + c).join('') : hex;
+  return [0, 2, 4].map(i => parseInt(full.slice(i, i + 2), 16)) as [number, number, number];
+}
+
+/** Second gradient stop derived from the user's colour: darker for light colours, lighter for dark ones. */
+export function gradientCompanionColor(color: string): string {
+  const rgb = parseHexColor(color);
+  if (!rgb) return color;
+  const luminance = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+  const target = luminance > 0.5 ? 0 : 255;
+  const mix = luminance > 0.5 ? 0.28 : 0.22;
+  const channel = (value: number) => Math.round(value + (target - value) * mix).toString(16).padStart(2, '0');
+  return `#${channel(rgb[0])}${channel(rgb[1])}${channel(rgb[2])}`;
 }
 
 // Keep recently used decoded images to prevent flickering without retaining every
@@ -219,42 +281,40 @@ function drawSocialIcon(
   ctx.restore();
 }
 
-// Deep wrap text that supports markdown formatting
-export function drawFormattedText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  style: TextStyle,
-  primaryColorOverride?: string,
-  bgOptions?: {
-    backgroundColor?: string;
-    borderColor?: string;
-    borderWidth?: number;
-    borderRadius?: number;
-    opacity?: number;
-    hasBackground?: boolean;
-    hasBorder?: boolean;
-    paddingX?: number;
-    paddingY?: number;
+type LaidToken = Token & { isDropCap?: boolean };
+
+const DROP_CAP_SCALE = 1.65;
+
+function measureLaidToken(ctx: CanvasRenderingContext2D, token: LaidToken, style: TextStyle, fontSize: number): TextMetrics {
+  ctx.font = token.isDropCap
+    ? getFontString(style.fontFamily, fontSize * DROP_CAP_SCALE, true, token.isItalic, style.fontWeight, style.fontStyle)
+    : getFontString(style.fontFamily, fontSize, token.isBold, token.isItalic, style.fontWeight, style.fontStyle);
+  return ctx.measureText(token.text);
+}
+
+/** Breaks a word that is wider than the box into character chunks that each fit. */
+function splitWideToken(ctx: CanvasRenderingContext2D, token: LaidToken, style: TextStyle, fontSize: number, maxWidth: number): LaidToken[] {
+  const parts: LaidToken[] = [];
+  let current = '';
+  for (const char of Array.from(token.text)) {
+    const candidate = current + char;
+    if (current && measureLaidToken(ctx, { ...token, text: candidate }, style, fontSize).width > maxWidth) {
+      parts.push({ ...token, text: current, isDropCap: token.isDropCap && parts.length === 0 });
+      current = char;
+    } else {
+      current = candidate;
+    }
   }
-) {
-  ctx.save();
+  if (current) parts.push({ ...token, text: current, isDropCap: token.isDropCap && parts.length === 0 });
+  return parts;
+}
 
-  if (style.letterSpacing !== undefined) {
-    ctx.letterSpacing = `${style.letterSpacing}px`;
-  }
-
-  const textColor = style.color || '#000000';
-  const spans = parseMarkdownText(text);
-  const tokens = tokenizeSpans(spans);
-
-  // Parse lines based on token size measurements
-  const lines: Token[][] = [];
-  let currentLine: Token[] = [];
+/** Wraps tokens into lines for one font size. `overflowsWidth` reports a word wider than the box. */
+function layoutTextLines(ctx: CanvasRenderingContext2D, tokens: LaidToken[], style: TextStyle, fontSize: number, width: number, breakWords: boolean) {
+  const lines: LaidToken[][] = [];
+  let currentLine: LaidToken[] = [];
   let currentLineWidth = 0;
+  let overflowsWidth = false;
 
   for (const token of tokens) {
     if (token.isNewline) {
@@ -264,21 +324,26 @@ export function drawFormattedText(
       continue;
     }
 
-    // Set font metrics
-    ctx.font = getFontString(style.fontFamily, style.fontSize, token.isBold, token.isItalic, style.fontWeight, style.fontStyle);
-    const measured = ctx.measureText(token.text);
-    const tokenWidth = measured.width;
-
+    const tokenWidth = measureLaidToken(ctx, token, style, fontSize).width;
     if (currentLineWidth + tokenWidth > width && !token.isSpace) {
-      // Push line and start new one
+      if (tokenWidth > width) {
+        if (breakWords) {
+          if (currentLine.some(t => !t.isSpace)) lines.push(currentLine);
+          const parts = splitWideToken(ctx, token, style, fontSize, width);
+          for (const part of parts.slice(0, -1)) lines.push([part]);
+          const last = parts[parts.length - 1];
+          currentLine = last ? [last] : [];
+          currentLineWidth = last ? measureLaidToken(ctx, last, style, fontSize).width : 0;
+          continue;
+        }
+        overflowsWidth = true;
+      }
       if (currentLine.length > 0) {
         lines.push(currentLine);
         currentLine = [token];
         currentLineWidth = tokenWidth;
       } else {
-        // Single word exceeds line width, force wrap
-        currentLine.push(token);
-        lines.push(currentLine);
+        lines.push([token]);
         currentLine = [];
         currentLineWidth = 0;
       }
@@ -298,9 +363,96 @@ export function drawFormattedText(
     while (line[0]?.isSpace) line.shift();
     while (line[line.length - 1]?.isSpace) line.pop();
   }
+  return { lines, overflowsWidth };
+}
+
+/**
+ * Picks the largest font size (down to ~35% of the template size) at which the text
+ * fits its box without breaking words. If even that is too big, words are broken by
+ * character and the text is clipped to the box so it never spills over other layers.
+ */
+export function fitTextToBox(ctx: CanvasRenderingContext2D, text: string, width: number, height: number, style: TextStyle) {
+  const tokens: LaidToken[] = tokenizeSpans(parseMarkdownText(text));
+  if (style.dropCap) {
+    const first = tokens.findIndex(t => t.isNewline || (!t.isSpace && t.text.trim()));
+    if (first >= 0 && !tokens[first].isNewline) tokens[first] = { ...tokens[first], isDropCap: true };
+  }
+  const lineHeight = style.lineHeight || 1.2;
+  const baseSize = style.fontSize;
+  const minSize = Math.min(baseSize, Math.max(10, baseSize * 0.35));
+  // A single line at the template size is always accepted, so short labels in
+  // tight boxes keep the size the designer picked.
+  const availableHeight = Math.max(height, baseSize * Math.max(1, lineHeight));
+  const attempt = (size: number) => {
+    const result = layoutTextLines(ctx, tokens, style, size, width, false);
+    const count = result.lines.length;
+    const blockHeight = count === 0 ? 0 : Math.max(count * size * lineHeight, (count - 1) * size * lineHeight + size);
+    return { ...result, fits: !result.overflowsWidth && blockHeight <= availableHeight + 0.5 };
+  };
+
+  const atBase = attempt(baseSize);
+  if (atBase.fits) return { fontSize: baseSize, lines: atBase.lines, overflow: false };
+
+  if (minSize < baseSize && attempt(minSize).fits) {
+    let low = minSize;
+    let high = baseSize;
+    while (high - low > 0.5) {
+      const mid = (low + high) / 2;
+      if (attempt(mid).fits) low = mid;
+      else high = mid;
+    }
+    const size = Math.floor(low * 2) / 2;
+    return { fontSize: size, lines: attempt(size).lines, overflow: false };
+  }
+
+  const broken = layoutTextLines(ctx, tokens, style, minSize, width, true);
+  const count = broken.lines.length;
+  return { fontSize: minSize, lines: broken.lines, overflow: count * minSize * lineHeight > availableHeight + 0.5 };
+}
+
+// Deep wrap text that supports markdown formatting
+export function drawFormattedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  baseStyle: TextStyle,
+  primaryColorOverride?: string,
+  bgOptions?: {
+    backgroundColor?: string;
+    borderColor?: string;
+    borderWidth?: number;
+    borderRadius?: number;
+    opacity?: number;
+    hasBackground?: boolean;
+    hasBorder?: boolean;
+    paddingX?: number;
+    paddingY?: number;
+  }
+) {
+  ctx.save();
+
+  if (baseStyle.letterSpacing !== undefined) {
+    ctx.letterSpacing = `${baseStyle.letterSpacing}px`;
+  }
+
+  const fitted = fitTextToBox(ctx, text, width, height, baseStyle);
+  const lines = fitted.lines;
+  const style: TextStyle = fitted.fontSize === baseStyle.fontSize ? baseStyle : { ...baseStyle, fontSize: fitted.fontSize };
+  const textColor = style.color || '#000000';
+
+  if (fitted.overflow && typeof ctx.clip === 'function') {
+    // Last resort: keep overflowing text inside its own box instead of over photos.
+    const bleed = style.fontSize * 0.3;
+    ctx.beginPath();
+    ctx.rect(x - bleed, y - bleed, width + bleed * 2, height + bleed * 2);
+    ctx.clip();
+  }
 
   // Draw lines
-  const lineHeightPx = style.fontSize * style.lineHeight;
+  const lineHeightPx = style.fontSize * (style.lineHeight || 1.2);
   const totalTextHeight = lines.length * lineHeightPx;
   
   // Vertically centered inside bounding box
@@ -322,8 +474,7 @@ export function drawFormattedText(
       let lineAscent = 0;
       let lineDescent = 0;
       for (const token of line) {
-        ctx.font = getFontString(style.fontFamily, style.fontSize, token.isBold, token.isItalic, style.fontWeight, style.fontStyle);
-        const measured = ctx.measureText(token.text);
+        const measured = measureLaidToken(ctx, token, style, style.fontSize);
         lineWidth += measured.width;
         if (measured.actualBoundingBoxAscent > lineAscent) lineAscent = measured.actualBoundingBoxAscent;
         if (measured.actualBoundingBoxDescent > lineDescent) lineDescent = measured.actualBoundingBoxDescent;
@@ -382,8 +533,7 @@ export function drawFormattedText(
     // Calculate full line width for alignment calculations
     let lineWidth = 0;
     for (const token of line) {
-      ctx.font = getFontString(style.fontFamily, style.fontSize, token.isBold, token.isItalic, style.fontWeight, style.fontStyle);
-      lineWidth += ctx.measureText(token.text).width;
+      lineWidth += measureLaidToken(ctx, token, style, style.fontSize).width;
     }
 
     // Horizontal offset depending on align style
@@ -396,8 +546,9 @@ export function drawFormattedText(
 
     // Draw tokens sequentially
     for (const token of line) {
-      ctx.font = getFontString(style.fontFamily, style.fontSize, token.isBold, token.isItalic, style.fontWeight, style.fontStyle);
-      const isEmphasized = token.isBold || style.fontWeight === 'bold' || style.fontWeight === '700' || style.fontWeight === '900';
+      // Only markdown **bold** spans are accents; a bold base weight is just the
+      // typeface weight and must not paint the whole text in the accent colour.
+      const isEmphasized = token.isBold;
       
       // Styling and colors
       ctx.fillStyle = textColor;
@@ -419,7 +570,8 @@ export function drawFormattedText(
         ctx.shadowOffsetY = 0;
       }
 
-      const tokenWidth = ctx.measureText(token.text).width;
+      // Sets ctx.font for this token (drop cap included) and measures it.
+      const tokenWidth = measureLaidToken(ctx, token, style, style.fontSize).width;
       const baselineY = startY + l * lineHeightPx;
 
       // Bold markdown spans can also work as a marker/highlight, independently
@@ -433,15 +585,7 @@ export function drawFormattedText(
         ctx.fillStyle = isEmphasized && primaryColorOverride && !style.isCustomColor ? primaryColorOverride : textColor;
       }
 
-      const isDropCap = style.dropCap && l === 0 && drawX === (style.align === 'center' ? x + (width - lineWidth) / 2 : style.align === 'right' ? x + width - lineWidth : x) && token.text.trim();
-      if (isDropCap) {
-        ctx.save();
-        ctx.font = getFontString(style.fontFamily, style.fontSize * 1.65, true, token.isItalic, style.fontWeight, style.fontStyle);
-        ctx.fillText(token.text, drawX, baselineY);
-        ctx.restore();
-      } else {
-        ctx.fillText(token.text, drawX, baselineY);
-      }
+      ctx.fillText(token.text, drawX, baselineY);
       if (style.underline && token.text.trim()) {
         ctx.save();
         ctx.strokeStyle = ctx.fillStyle as string;
@@ -490,6 +634,8 @@ async function renderTemplateFrame(
     editingImageRegionId?: string | null;
     targetVideoRegionId?: string;
     renderPhase?: 'all' | 'background' | 'foreground';
+    /** Design pixels per on-screen CSS pixel, so selection handles keep a constant on-screen size. */
+    uiScale?: number;
   }
 ) {
   const ctx = canvas.getContext('2d');
@@ -521,7 +667,7 @@ async function renderTemplateFrame(
 
     if (template.backgroundGradient) {
       const gradColors = options?.paletteOverrides?.bg 
-        ? [bgColor, '#E2E8F0'] // generic fallback shift
+        ? [bgColor, gradientCompanionColor(bgColor)]
         : template.backgroundGradient.colors;
       
       let gradient: CanvasGradient;
@@ -554,7 +700,11 @@ async function renderTemplateFrame(
     if (template.backgroundImageUrl) {
       try {
         const bgImg = await loadImage(template.backgroundImageUrl);
-        ctx.drawImage(bgImg, 0, 0, template.width, template.height);
+        // Cover the canvas without distorting the photo.
+        const coverScale = Math.max(template.width / bgImg.width, template.height / bgImg.height) || 1;
+        const bgWidth = bgImg.width * coverScale;
+        const bgHeight = bgImg.height * coverScale;
+        ctx.drawImage(bgImg, (template.width - bgWidth) / 2, (template.height - bgHeight) / 2, bgWidth, bgHeight);
       } catch (err) {
         console.warn('Background image failed to load', err);
       }
@@ -774,8 +924,9 @@ async function renderTemplateFrame(
               
               // Draw dashed outline around the entire unclipped image bounds
               ctx.strokeStyle = options?.highlightColor || '#FF6B1A';
-              ctx.lineWidth = 1.5;
-              ctx.setLineDash([4, 4]);
+              const dashScale = options?.uiScale && options.uiScale > 0 ? options.uiScale : 1;
+              ctx.lineWidth = 1.5 * dashScale;
+              ctx.setLineDash([4 * dashScale, 4 * dashScale]);
               ctx.strokeRect(-finalDrawWidth / 2, -finalDrawHeight / 2, finalDrawWidth, finalDrawHeight);
               ctx.restore();
             }
@@ -829,9 +980,14 @@ async function renderTemplateFrame(
             // Fallback warning text in canvas
             ctx.fillStyle = '#3A3A3C';
             ctx.fillRect(reg.x, reg.y, reg.width, reg.height);
-            ctx.font = '14px sans-serif';
+            const fallbackSize = Math.max(14, Math.min(48, reg.width / 14, reg.height / 4));
+            ctx.font = `600 ${fallbackSize}px ${SANS_FALLBACK}`;
             ctx.fillStyle = 'rgba(255,255,255,0.72)';
-            ctx.fillText('Resim yüklenemedi', reg.x + 20, reg.y + reg.height / 2);
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('Resim yüklenemedi', reg.x + reg.width / 2, reg.y + reg.height / 2, Math.max(1, reg.width - fallbackSize));
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'alphabetic';
           }
         }
       } else if (reg.type === 'text' && reg.textStyle) {
@@ -960,33 +1116,33 @@ async function renderTemplateFrame(
           continue;
         }
 
-        let iconWidth = 0;
-        if (el.iconType && el.iconType !== 'none') {
-          iconWidth = el.textStyle ? el.textStyle.fontSize * 1.3 : 24;
+        const hasIcon = !!el.iconType && el.iconType !== 'none';
+        const iconWidth = hasIcon ? (el.textStyle ? el.textStyle.fontSize * 1.3 : 24) : 0;
+        // Labels longer than their box shrink instead of running past it.
+        const labelSize = el.content && el.textStyle
+          ? fitSingleLineFontSize(ctx, el.content, el.textStyle.fontFamily, el.textStyle.fontSize, el.textStyle.fontWeight, el.width - (hasIcon ? iconWidth + 10 : 0))
+          : 0;
+
+        if (hasIcon) {
           const iconY = el.y + (el.height - iconWidth) / 2;
           
           let iconX = el.x;
-          if (el.textStyle?.align === 'center') {
-            // Measure full text width to center icon + text combo
-            ctx.font = getFontString(el.textStyle.fontFamily, el.textStyle.fontSize, el.textStyle.fontWeight === 'bold', false);
-            const textWidth = ctx.measureText(el.content || '').width;
+          if (el.textStyle?.align === 'center' || el.textStyle?.align === 'right') {
+            // Measure full text width to place the icon + text combo
+            const textWidth = el.content ? ctx.measureText(el.content).width : 0;
             const comboWidth = iconWidth + 10 + textWidth;
-            iconX = el.x + (el.width - comboWidth) / 2;
-          } else if (el.textStyle?.align === 'right') {
-            ctx.font = getFontString(el.textStyle.fontFamily, el.textStyle.fontSize, el.textStyle.fontWeight === 'bold', false);
-            const textWidth = ctx.measureText(el.content || '').width;
-            iconX = el.x + el.width - (iconWidth + 10 + textWidth);
+            iconX = el.textStyle.align === 'center' ? el.x + (el.width - comboWidth) / 2 : el.x + el.width - comboWidth;
           }
 
-          drawSocialIcon(ctx, el.iconType, iconX, iconY, iconWidth, resolvedColor);
+          drawSocialIcon(ctx, el.iconType!, iconX, iconY, iconWidth, resolvedColor);
         }
 
         if (el.content && el.textStyle) {
           ctx.fillStyle = resolvedColor;
-          ctx.font = getFontString(el.textStyle.fontFamily, el.textStyle.fontSize, el.textStyle.fontWeight === 'bold', false, el.textStyle.fontWeight);
+          ctx.font = getFontString(el.textStyle.fontFamily, labelSize, el.textStyle.fontWeight === 'bold', false, el.textStyle.fontWeight);
           
           let textX = el.x + (iconWidth > 0 ? iconWidth + 10 : 0);
-          let textY = el.y + el.height / 2 + el.textStyle.fontSize * 0.35; // centered vertically
+          let textY = el.y + el.height / 2 + labelSize * 0.35; // centered vertically
 
           if (el.textStyle.align === 'center') {
             ctx.textAlign = 'center';
@@ -1014,10 +1170,10 @@ async function renderTemplateFrame(
           : (color === '#34C759' ? '#34C759' : (color === '#6C5CE7' ? primaryColor : color));
 
         ctx.fillStyle = resolvedColor;
-        ctx.font = getFontString(el.textStyle.fontFamily, el.textStyle.fontSize, el.textStyle.fontWeight === 'bold', false, el.textStyle.fontWeight);
+        const staticSize = fitSingleLineFontSize(ctx, el.content, el.textStyle.fontFamily, el.textStyle.fontSize, el.textStyle.fontWeight, el.width);
         
         let textX = el.x;
-        let textY = el.y + el.height / 2 + el.textStyle.fontSize * 0.35;
+        let textY = el.y + el.height / 2 + staticSize * 0.35;
 
         if (el.textStyle.align === 'center') {
           ctx.textAlign = 'center';
@@ -1034,10 +1190,10 @@ async function renderTemplateFrame(
           const textWidth = ctx.measureText(el.content).width;
           const startX = el.textStyle.align === 'center' ? textX - textWidth / 2 : el.textStyle.align === 'right' ? textX - textWidth : textX;
           ctx.beginPath();
-          ctx.moveTo(startX, textY + Math.max(2, el.textStyle.fontSize * 0.08));
-          ctx.lineTo(startX + textWidth, textY + Math.max(2, el.textStyle.fontSize * 0.08));
+          ctx.moveTo(startX, textY + Math.max(2, staticSize * 0.08));
+          ctx.lineTo(startX + textWidth, textY + Math.max(2, staticSize * 0.08));
           ctx.strokeStyle = resolvedColor;
-          ctx.lineWidth = Math.max(1, el.textStyle.fontSize / 18);
+          ctx.lineWidth = Math.max(1, staticSize / 18);
           ctx.stroke();
         }
         ctx.textAlign = 'left';
@@ -1054,6 +1210,12 @@ async function renderTemplateFrame(
     ctx.scale(scale, scale);
 
     const activeHighlight = options?.highlightColor || '#FF6B1A';
+    // Handles are drawn into the bitmap; size them in on-screen pixels (6px radius)
+    // so they stay visible on a phone-sized preview of a 1080px design.
+    const uiScale = options?.uiScale && options.uiScale > 0 ? options.uiScale : Math.max(1, template.width / 720);
+    const handleRadius = 6 * uiScale;
+    const outlineWidth = 2 * uiScale;
+    const handleStroke = 2.5 * uiScale;
 
     // Draw outline and handles ONLY for the currently selected region
     for (const reg of template.regions) {
@@ -1065,7 +1227,7 @@ async function renderTemplateFrame(
       ctx.beginPath();
       ctx.rect(reg.x, reg.y, reg.width, reg.height);
       ctx.strokeStyle = activeHighlight;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = outlineWidth;
       ctx.setLineDash([]);
       ctx.stroke();
 
@@ -1073,7 +1235,7 @@ async function renderTemplateFrame(
       if (!reg.locked) {
         ctx.fillStyle = '#3A3A3C';
         ctx.strokeStyle = activeHighlight;
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = handleStroke;
         ctx.setLineDash([]);
 
         const corners = [
@@ -1085,7 +1247,7 @@ async function renderTemplateFrame(
 
         for (const corner of corners) {
           ctx.beginPath();
-          ctx.arc(corner.x, corner.y, 6, 0, Math.PI * 2);
+          ctx.arc(corner.x, corner.y, handleRadius, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         }
@@ -1106,7 +1268,7 @@ async function renderTemplateFrame(
         ctx.rect(el.x, el.y, el.width, el.height);
       }
       ctx.strokeStyle = activeHighlight;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = outlineWidth;
       ctx.setLineDash([]);
       ctx.stroke();
 
@@ -1114,7 +1276,7 @@ async function renderTemplateFrame(
       if (!el.locked) {
         ctx.fillStyle = '#3A3A3C';
         ctx.strokeStyle = activeHighlight;
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = handleStroke;
         
         const corners = [
           { x: el.x, y: el.y }, // TL
@@ -1125,7 +1287,7 @@ async function renderTemplateFrame(
 
         for (const corner of corners) {
           ctx.beginPath();
-          ctx.arc(corner.x, corner.y, 6, 0, Math.PI * 2);
+          ctx.arc(corner.x, corner.y, handleRadius, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         }
@@ -1177,20 +1339,44 @@ async function renderTemplateFrame(
 const renderVersions = new WeakMap<HTMLCanvasElement, number>();
 const fontLoads = new Map<string, Promise<unknown>>();
 
+/**
+ * Loads every face the renderer may ask for (regular, bold, black, italic) before
+ * drawing; otherwise the first render measures and paints with a fallback font.
+ */
+function preloadTemplateFonts(template: DesignTemplate): Promise<unknown> | undefined {
+  if (typeof document === 'undefined' || !document.fonts) return undefined;
+  const layers = [...template.regions, ...template.fixedElements, ...(template.pages || []).flatMap(page => [...page.regions, ...page.fixedElements])];
+  const families = new Set(layers.map(layer => layer.textStyle?.fontFamily).filter(Boolean).map(family => primaryFontFamily(family)));
+  const loads: Promise<unknown>[] = [];
+  for (const family of families) {
+    if (GENERIC_FONT_NAMES.has(family.toLowerCase())) continue;
+    for (const face of ['400', '700', '900', 'italic 400', 'italic 700']) {
+      const font = `${face} 16px "${family}"`;
+      if (!fontLoads.has(font)) fontLoads.set(font, document.fonts.load(font).catch(() => undefined));
+      loads.push(fontLoads.get(font)!);
+    }
+  }
+  return loads.length ? Promise.all(loads) : undefined;
+}
+
+/** Design pixels per CSS pixel of the visible design (accounts for object-contain letterboxing). */
+function measureUiScale(target: HTMLCanvasElement, template: DesignTemplate): number | undefined {
+  const cssWidth = target.clientWidth;
+  const cssHeight = target.clientHeight;
+  if (!cssWidth || !cssHeight) return undefined;
+  const shownWidth = Math.min(cssWidth, cssHeight * (template.width / template.height));
+  return shownWidth > 0 ? template.width / shownWidth : undefined;
+}
+
 export async function renderTemplateToCanvas(...args: Parameters<typeof renderTemplateFrame>) {
   const [target, template, texts, images, options] = args;
   const version = (renderVersions.get(target) || 0) + 1;
   renderVersions.set(target, version);
-  const styles = [...template.regions, ...template.fixedElements].map(r => r.textStyle).filter(Boolean);
-  if (document.fonts) {
-    await Promise.all(styles.map(style => {
-      const font = `${style!.fontWeight || 'normal'} 16px "${style!.fontFamily}"`;
-      if (!fontLoads.has(font)) fontLoads.set(font, document.fonts.load(font).catch(() => undefined));
-      return fontLoads.get(font);
-    }));
-  }
+  // Only yield when fonts actually need loading, so a render starts synchronously otherwise.
+  const fontsReady = preloadTemplateFonts(template);
+  if (fontsReady) await fontsReady;
   const draft = document.createElement('canvas');
-  await renderTemplateFrame(draft, template, texts, images, options);
+  await renderTemplateFrame(draft, template, texts, images, { ...options, uiScale: options?.uiScale ?? measureUiScale(target, template) });
   if (renderVersions.get(target) !== version) return;
   target.width = draft.width;
   target.height = draft.height;

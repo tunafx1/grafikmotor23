@@ -104,6 +104,22 @@ import { PageFilmstrip } from './components/PageFilmstrip';
 import { ExportModal } from './components/ExportModal';
 import { WorkQuickEditor } from './components/WorkQuickEditor';
 
+/**
+ * The canvas element is styled with `object-contain`, so when its box has a different aspect
+ * ratio than the design the drawing is letterboxed. Pointer maths must use the drawn area,
+ * not the element box, otherwise taps land on the wrong layer.
+ */
+/** On phones the tool drawer opens as a bottom sheet; don't open it automatically there. */
+const isPhoneViewport = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches;
+
+function getCanvasContentRect(canvas: HTMLCanvasElement, designWidth: number, designHeight: number) {
+  const box = canvas.getBoundingClientRect();
+  const fit = Math.min(box.width / designWidth, box.height / designHeight) || 1;
+  const width = designWidth * fit;
+  const height = designHeight * fit;
+  return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
+}
+
 const INITIAL_FALLBACK_TEMPLATE: DesignTemplate = {
   id: 'default-template-1',
   name: 'Yeni Özel Şablon #1',
@@ -375,8 +391,8 @@ export function ensureMultiPageSupport(t: DesignTemplate): DesignTemplate {
           height: Math.floor(t.height * 0.65),
           backgroundColor: '#252528',
           opacity: 1,
-          borderColor: t.palette?.primary || '#FF6B1A',
-          borderWidth: 2,
+          borderColor: 'transparent',
+          borderWidth: 0,
           borderRadius: 16,
           isDynamic: true,
           // Behind the cover page's own decorative fixed elements (reused below), which
@@ -395,8 +411,8 @@ export function ensureMultiPageSupport(t: DesignTemplate): DesignTemplate {
           height: Math.floor(t.height * 0.65),
           backgroundColor: '#252528',
           opacity: 1,
-          borderColor: t.palette?.primary || '#FF6B1A',
-          borderWidth: 2,
+          borderColor: 'transparent',
+          borderWidth: 0,
           borderRadius: 16,
           isDynamic: true,
           zIndex: -1,
@@ -448,8 +464,8 @@ export function ensureMultiPageSupport(t: DesignTemplate): DesignTemplate {
           height: Math.floor(t.height * 0.55),
           backgroundColor: '#252528',
           opacity: 1,
-          borderColor: t.palette?.primary || '#FF6B1A',
-          borderWidth: 2,
+          borderColor: 'transparent',
+          borderWidth: 0,
           borderRadius: 16,
           isDynamic: true,
           zIndex: -1,
@@ -465,8 +481,8 @@ export function ensureMultiPageSupport(t: DesignTemplate): DesignTemplate {
           height: Math.floor(t.height * 0.55),
           backgroundColor: '#252528',
           opacity: 1,
-          borderColor: t.palette?.primary || '#FF6B1A',
-          borderWidth: 2,
+          borderColor: 'transparent',
+          borderWidth: 0,
           borderRadius: 16,
           isDynamic: true,
           zIndex: -1,
@@ -482,8 +498,8 @@ export function ensureMultiPageSupport(t: DesignTemplate): DesignTemplate {
           height: Math.floor(t.height * 0.55),
           backgroundColor: '#252528',
           opacity: 1,
-          borderColor: t.palette?.primary || '#FF6B1A',
-          borderWidth: 2,
+          borderColor: 'transparent',
+          borderWidth: 0,
           borderRadius: 16,
           isDynamic: true,
           zIndex: -1,
@@ -535,8 +551,8 @@ export function ensureMultiPageSupport(t: DesignTemplate): DesignTemplate {
           height: Math.floor(t.height * 0.65),
           backgroundColor: '#252528',
           opacity: 1,
-          borderColor: t.palette?.primary || '#FF6B1A',
-          borderWidth: 2,
+          borderColor: 'transparent',
+          borderWidth: 0,
           borderRadius: 16,
           isDynamic: true,
           zIndex: -1,
@@ -874,6 +890,8 @@ export default function App() {
   const [iosExportImages, setIosExportImages] = useState<{ url: string; name: string }[] | null>(null);
   const isLoadedRef = useRef<boolean>(false);
   const [isAppLoaded, setIsAppLoaded] = useState<boolean>(true);
+  // "Ücretsiz başla" opens the portal on the sign-up tab; "Giriş yap" on the login tab.
+  const [portalMode, setPortalMode] = useState<'login' | 'register'>('login');
   const [currentView, setCurrentView] = useState<'landing' | 'portal' | 'editor'>(() => {
     const wasLoggedIn = storage.getItem('gm_user_logged_in') === 'true';
     const savedView = storage.getItem('gm_current_view');
@@ -3325,39 +3343,40 @@ export default function App() {
           id: `region-title-${Date.now()}`,
           name: 'Ana Başlık Alanı',
           type: 'text',
-          x: 100,
-          y: 200,
-          width: 880,
-          height: 250,
+          x: 72,
+          y: 744,
+          width: 936,
+          height: 220,
           backgroundColor: 'transparent',
           opacity: 1,
           borderColor: 'transparent',
           borderWidth: 0,
           borderRadius: 0,
           isDynamic: true,
-          placeholderText: "Yeni Özel **Şablon** Başlığı",
+          textRole: 'title',
+          placeholderText: "Başlığını **buraya** yaz",
           textStyle: {
             fontFamily: 'Space Grotesk',
-            fontSize: 48,
+            fontSize: 88,
             color: '#F5F5F7',
             fontWeight: 'bold',
-            lineHeight: 1.2,
-            align: 'center'
+            lineHeight: 1.08,
+            align: 'left'
           }
         },
         {
           id: `region-image-${Date.now()}`,
           name: 'Ana Fotoğraf Alanı',
           type: 'image',
-          x: 290,
-          y: 500,
-          width: 500,
-          height: 450,
+          x: 72,
+          y: 72,
+          width: 936,
+          height: 640,
           backgroundColor: 'rgba(255,255,255,0.08)',
           opacity: 1,
-          borderColor: '#FF6B1A',
-          borderWidth: 2,
-          borderRadius: 16,
+          borderColor: 'transparent',
+          borderWidth: 0,
+          borderRadius: 28,
           isDynamic: true,
           placeholderImage: 'https://images.unsplash.com/photo-1498050108023-c5249f4df085?auto=format&fit=crop&w=800&q=80'
         }
@@ -3366,20 +3385,20 @@ export default function App() {
         {
           id: `fixed-logo-${Date.now()}`,
           type: 'logo',
-          name: 'Üst Logo',
-          x: 100,
-          y: 80,
-          width: 880,
-          height: 40,
+          name: 'Marka',
+          x: 72,
+          y: 990,
+          width: 936,
+          height: 44,
           content: '✦ MARKANIZ',
           textStyle: {
             fontFamily: 'Inter',
-            fontSize: 18,
+            fontSize: 22,
             color: '#FF6B1A',
             fontWeight: 'bold',
             lineHeight: 1,
-            align: 'center',
-            letterSpacing: 2
+            align: 'left',
+            letterSpacing: 3
           }
         }
       ]
@@ -3862,7 +3881,8 @@ export default function App() {
       const activePage = currentTemplate.pages?.[activePageIndex] || currentTemplate;
       const textRegionsOnPage = activePage.regions.filter(r => r.type === 'text');
       
-      const hasTitle = textRegionsOnPage.some(r => r.textRole === 'title');
+      // Older templates have an untyped title region ("Ana Başlık …"): treat it as the title.
+      const hasTitle = textRegionsOnPage.some(r => r.textRole === 'title' || (!r.textRole && /başlık/i.test(r.name || '') && !/alt/i.test(r.name || '')));
       const hasSubtitle = textRegionsOnPage.some(r => r.textRole === 'subtitle');
       const hasDescription = textRegionsOnPage.some(r => r.textRole === 'description');
       
@@ -3885,14 +3905,21 @@ export default function App() {
       }
     }
 
+    // Place new layers centred, cascading so consecutive additions don't stack exactly on top of each other.
+    const pageForPlacement = currentTemplate.pages?.[activePageIndex] || currentTemplate;
+    const cascade = ((pageForPlacement.regions?.length || 0) % 5) * Math.round(currentTemplate.width * 0.03);
+    const textWidth = Math.round(currentTemplate.width * 0.7);
+    const textHeight = Math.round(currentTemplate.height * (defaultRole === 'title' ? 0.18 : 0.14));
+    const imageSize = Math.round(Math.min(currentTemplate.width, currentTemplate.height) * 0.4);
+    const unit = currentTemplate.width / 1080;
     const newReg: Region = type === 'text' ? {
       id,
       name: defaultName,
       type: 'text',
-      x: 100,
-      y: 400,
-      width: 400,
-      height: 150,
+      x: Math.round((currentTemplate.width - textWidth) / 2) + cascade,
+      y: Math.round((currentTemplate.height - textHeight) / 2) + cascade,
+      width: textWidth,
+      height: textHeight,
       backgroundColor: 'transparent',
       opacity: 1,
       borderColor: 'transparent',
@@ -3903,8 +3930,9 @@ export default function App() {
       placeholderText: defaultText,
       textStyle: {
         fontFamily: defaultRole === 'title' ? 'Space Grotesk' : 'Inter',
-        fontSize: defaultRole === 'title' ? 36 : defaultRole === 'subtitle' ? 24 : 18,
-        color: '#1D1D1F',
+        fontSize: Math.round((defaultRole === 'title' ? 72 : defaultRole === 'subtitle' ? 44 : 32) * unit),
+        // Readable on the template's own background (was a fixed dark colour, invisible on dark templates).
+        color: currentTemplate.palette?.text || '#F5F5F7',
         fontWeight: defaultRole === 'title' ? 'bold' : 'normal',
         lineHeight: 1.4,
         align: 'left'
@@ -3913,14 +3941,14 @@ export default function App() {
       id,
       name: `Yeni Görsel Alanı`,
       type: 'image',
-      x: 100,
-      y: 400,
-      width: 300,
-      height: 300,
+      x: Math.round((currentTemplate.width - imageSize) / 2) + cascade,
+      y: Math.round((currentTemplate.height - imageSize) / 2) + cascade,
+      width: imageSize,
+      height: imageSize,
       backgroundColor: 'rgba(255,255,255,0.08)',
       opacity: 1,
-      borderColor: '#FF6B1A',
-      borderWidth: 2,
+      borderColor: 'transparent',
+      borderWidth: 0,
       borderRadius: 12,
       isDynamic: true,
       placeholderImage: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=800&q=80',
@@ -4379,7 +4407,7 @@ export default function App() {
       return;
     }
 
-    const rect = canvas.getBoundingClientRect();
+    const rect = getCanvasContentRect(canvas, currentTemplate.width, currentTemplate.height);
     let clientX = 0;
     let clientY = 0;
 
@@ -4534,7 +4562,7 @@ export default function App() {
       const dist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
       if (pinchCropRef.current.startDist > 10) {
         const factor = dist / pinchCropRef.current.startDist;
-        const newScale = Math.max(0.2, Math.min(6.0, parseFloat((pinchCropRef.current.startScale * factor).toFixed(2))));
+        const newScale = Math.max(1, Math.min(6.0, parseFloat((pinchCropRef.current.startScale * factor).toFixed(2))));
         updateActiveImageProp(editingImageRegionId, 'scale', newScale);
       }
       return;
@@ -4565,7 +4593,7 @@ export default function App() {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const rect = canvas.getBoundingClientRect();
+    const rect = getCanvasContentRect(canvas, currentTemplate.width, currentTemplate.height);
     const relativeX = clientX - rect.left;
     const relativeY = clientY - rect.top;
 
@@ -4713,7 +4741,7 @@ export default function App() {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const rect = canvas.getBoundingClientRect();
+    const rect = getCanvasContentRect(canvas, currentTemplate.width, currentTemplate.height);
     const relativeX = clientX - rect.left;
     const relativeY = clientY - rect.top;
 
@@ -4791,7 +4819,7 @@ export default function App() {
               // IN EDIT MODE: Single tap on another element selects it, tap empty background unselects and returns to preview
               const canvas = canvasRef.current;
               if (canvas) {
-                const rect = canvas.getBoundingClientRect();
+                const rect = getCanvasContentRect(canvas, currentTemplate.width, currentTemplate.height);
                 const relX = touch.clientX - rect.left;
                 const relY = touch.clientY - rect.top;
                 const scaleX = currentTemplate.width / rect.width;
@@ -4824,7 +4852,7 @@ export default function App() {
       const targetRegionId = editingImageRegionId || (selectedNodeId && (editingTemplate.regions || []).find(r => r.id === selectedNodeId && r.type === 'image')?.id);
       if (!targetRegionId) return;
 
-      const rect = canvas.getBoundingClientRect();
+      const rect = getCanvasContentRect(canvas, currentTemplate.width, currentTemplate.height);
       const relativeX = e.clientX - rect.left;
       const relativeY = e.clientY - rect.top;
 
@@ -5120,6 +5148,9 @@ export default function App() {
     setIsExportingZip(asZip);
     try {
       const zip = asZip ? new (await import('jszip')).default() : null;
+      // Phones block a burst of separate downloads: collect the files and share/zip them at once.
+      const collectForPhone = !zip && pages.length > 1 && window.matchMedia('(pointer: coarse)').matches;
+      const collected: File[] = [];
       for (const [index, page] of pages.entries()) {
         setExportStatusText(`${index + 1} / ${pages.length} sayfa hazırlanıyor…`);
         const {blob, extension} = await createExportAsset(currentTemplate, page, {
@@ -5129,9 +5160,22 @@ export default function App() {
         });
         const name = `${safeFileName(currentTemplate.name)}_${index + 1}.${extension}`;
         if (zip) zip.file(name, blob);
+        else if (collectForPhone) collected.push(new File([blob], name, { type: blob.type }));
         else publishExport(blob, name);
       }
       if (zip) publishExport(await zip.generateAsync({type:'blob'}), `${safeFileName(currentTemplate.name)}.zip`);
+      if (collected.length) {
+        let shared = false;
+        if (navigator.canShare?.({ files: collected })) {
+          try { await navigator.share({ files: collected, title: currentTemplate.name }); shared = true; }
+          catch (error) { if (error instanceof DOMException && error.name === 'AbortError') shared = true; }
+        }
+        if (!shared) {
+          const phoneZip = new (await import('jszip')).default();
+          collected.forEach(file => phoneZip.file(file.name, file));
+          publishExport(await phoneZip.generateAsync({type:'blob'}), `${safeFileName(currentTemplate.name)}.zip`);
+        }
+      }
     } catch (error) {
       setConfirmDialog({isOpen:true, title:'Dışa aktarma tamamlanamadı',
         message:error instanceof Error ? error.message : 'Dosya hazırlanırken bir hata oluştu. Tekrar deneyin.',
@@ -5282,6 +5326,7 @@ export default function App() {
             storage.setItem('gm_current_view', 'editor');
             setCurrentView('editor');
           } else {
+            setPortalMode('register');
             storage.setItem('gm_current_view', 'portal');
             setCurrentView('portal');
           }
@@ -5292,6 +5337,7 @@ export default function App() {
             storage.setItem('gm_current_view', 'editor');
             setCurrentView('editor');
           } else {
+            setPortalMode('login');
             storage.setItem('gm_current_view', 'portal');
             setCurrentView('portal');
           }
@@ -5305,6 +5351,8 @@ export default function App() {
     return (
       <Suspense fallback={null}>
         <AuthPortal
+          key={portalMode}
+          initialMode={portalMode}
           onBackToLanding={() => {
             storage.setItem('gm_current_view', 'landing');
             setCurrentView('landing');
@@ -5328,7 +5376,7 @@ export default function App() {
         userName={user && !user.isAnonymous ? user.displayName || 'Hesabım' : null}
         user={user}
         cloudStatus={cloudStatus} isCloudSynced={isCloudSynced}
-        onLogin={handleGoogleLogin} onLogout={handleLogout} isSigningIn={isGoogleSigningIn}
+        onLogin={() => { setPortalMode('login'); storage.setItem('gm_current_view', 'portal'); setCurrentView('portal'); }} onLogout={handleLogout} isSigningIn={isGoogleSigningIn}
         onSave={() => saveDataToCloud()} onTools={() => setIsToolsModalOpen(true)}
         onExport={() => setIsExportModalOpen(true)}
         exportPanelOpen={isExportModalOpen}
@@ -5451,8 +5499,8 @@ export default function App() {
         onGenerate={runBatch} onClearError={() => setBatchError(null)} onRetry={retryBatch} onCancel={() => batchController.current?.abort()}
         onSelectTemplate={id => { setTemplateEditing(false); setCurrentTemplateId(id); setActiveGeneratedPageIndex(0); setSelectedNodeId(null); }}
         onOpen={(id, index = 0) => { setTemplateEditing(false); setCurrentTemplateId(id); setActiveGeneratedPageIndex(index); setSelectedNodeId(null); setWorkspaceScreen('editor'); setActiveTab('phase2'); }}
-        onNewTemplate={() => { setTemplateEditing(true); createNewTemplate(); setWorkspaceScreen('editor'); setLeftDrawerTab('add'); }}
-        onEditTemplate={id => { setTemplateEditing(true); setActivePageIndex(0); setCurrentTemplateId(id); setActiveGeneratedPageIndex(0); setWorkspaceScreen('editor'); setSelectedNodeId(null); setLeftDrawerTab('layers'); }}
+        onNewTemplate={() => { setTemplateEditing(true); createNewTemplate(); setWorkspaceScreen('editor'); setLeftDrawerTab(isPhoneViewport() ? null : 'add'); }}
+        onEditTemplate={id => { setTemplateEditing(true); setActivePageIndex(0); setCurrentTemplateId(id); setActiveGeneratedPageIndex(0); setWorkspaceScreen('editor'); setSelectedNodeId(null); setLeftDrawerTab(isPhoneViewport() ? null : 'layers'); }}
         onDeleteTemplate={deleteTemplate}
         onDeleteWorks={deleteArchivedWorks}
         onDownloadWorks={downloadArchivedWorks}
@@ -5469,11 +5517,11 @@ export default function App() {
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               onClick={() => { setTemplateEditing(false); setWorkspaceScreen(templateEditing ? 'templates' : 'results'); }}
-              className="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/80 hover:text-white transition font-medium cursor-pointer text-[11px] sm:text-xs shrink-0"
+              className="min-h-[40px] sm:min-h-0 px-3 py-1 sm:py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/80 hover:text-white transition font-medium cursor-pointer text-[13px] sm:text-xs shrink-0"
             >
               {templateEditing ? '← Şablonlarım' : '← Tüm sonuçlar'}
             </button>
-            <strong className="truncate text-white/80 text-[11px] sm:text-xs">{currentTemplate.name}</strong>
+            <strong className="truncate text-white/80 text-[13px] sm:text-xs">{currentTemplate.name}</strong>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <span className="text-white/60 text-[11px] hidden sm:inline">
@@ -5483,16 +5531,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setWorkQuickEditorTab('ratio')}
-                className="px-2.5 py-1 rounded-lg bg-[#FF6B1A]/15 hover:bg-[#FF6B1A]/25 border border-[#FF6B1A]/30 text-[#FF6B1A] font-bold text-[11px] transition cursor-pointer flex items-center gap-1"
+                className="min-h-[40px] sm:min-h-0 px-3 py-1 rounded-lg bg-[#FF6B1A]/15 hover:bg-[#FF6B1A]/25 border border-[#FF6B1A]/30 text-[#FF6B1A] font-bold text-[13px] sm:text-[11px] transition cursor-pointer flex items-center gap-1.5"
                 title="Bu çalışma için şablon ve çerçeve ayarlarını aç"
+                aria-label="Şablon ayarları"
               >
-                <Sliders className="w-3.5 h-3.5" />
-                <span>Şablon Ayarları</span>
+                <Sliders className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                <span className="hidden min-[400px]:inline">Ayarlar</span>
               </button>
             )}
-            <span className="text-[#FF6B1A] bg-[#FF6B1A]/10 border border-[#FF6B1A]/20 px-2 py-0.5 rounded text-[10px] font-semibold sm:hidden">
-              {templateEditing ? 'Şablon' : 'Bu Çalışma'}
-            </span>
           </div>
         </div>
       )}
@@ -5501,6 +5547,7 @@ export default function App() {
       {/* WORKSPACE AREA: 3-COLUMN MODERN CANVAS LAYOUT */}
       <main
         data-work-editor-open={(!!selectedNodeId || !!workQuickEditorTab) && !templateEditing && workspaceScreen === 'editor'}
+        data-template-sheet-open={templateEditing && workspaceScreen === 'editor' && (!!selectedNodeId || !!leftDrawerTab)}
         className={`${workspaceScreen !== 'editor' ? 'workspace-editor-hidden' : ''} flex-1 flex flex-row overflow-hidden bg-[#18181A] transition-colors duration-300 relative`}
       >
         
@@ -5687,10 +5734,10 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       const cur = activePageData.dynamicImages?.[editingImageRegionId]?.scale || 1.0;
-                      const next = Math.max(0.2, parseFloat((cur - 0.1).toFixed(2)));
+                      const next = Math.max(1, parseFloat((cur - 0.1).toFixed(2)));
                       updateActiveImageProp(editingImageRegionId, 'scale', next);
                     }}
-                    className="w-7 h-7 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white active:scale-95 cursor-pointer"
+                    className="w-10 h-10 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white active:scale-95 cursor-pointer"
                     title="Görseli Küçült"
                   >
                     <Minus className="w-3.5 h-3.5" />
@@ -5705,7 +5752,7 @@ export default function App() {
                       const next = Math.min(6.0, parseFloat((cur + 0.1).toFixed(2)));
                       updateActiveImageProp(editingImageRegionId, 'scale', next);
                     }}
-                    className="w-7 h-7 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white active:scale-95 cursor-pointer"
+                    className="w-10 h-10 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white active:scale-95 cursor-pointer"
                     title="Görseli Büyüt"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -5935,6 +5982,13 @@ export default function App() {
         /> : <WorkQuickEditor
           template={currentTemplate}
           regions={(activePageData as any)?.regions ?? (editingTemplate.regions || [])}
+          fixedElements={(activePageData as any)?.fixedElements ?? (editingTemplate.fixedElements || [])}
+          hiddenElements={activePageData.hiddenElements || []}
+          onToggleHidden={toggleElementVisibility}
+          onFixedChange={(elementId, updates) => updateWorkPages(page => ({
+            ...page,
+            fixedElements: (page.fixedElements || editingTemplate.fixedElements || []).map((el: FixedElement) => el.id === elementId ? { ...el, ...updates } : el),
+          }), 'active')}
           onAddRegion={handleWorkAddRegion}
           onDeleteRegion={handleWorkDeleteRegion}
           onUploadTemplateFrame={handleWorkUploadTemplateFrame}
