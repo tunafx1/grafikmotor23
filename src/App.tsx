@@ -86,6 +86,8 @@ import {
 // JSZip is dynamically imported when needed for better performance
 
 import { DesignTemplate, TextStyle, Region, FixedElement, GraphicData, TemplatePage, SequenceMediaItem } from './types';
+import { computeCoverPlacement, normalizeRotation } from './utils/imageCover';
+import { ImageRotationControl } from './components/ImageRotationControl';
 import { TEMPLATE_PRESETS } from './presets';
 import { renderTemplateToCanvas } from './canvasRenderer';
 import { isMediaVideo, extractVideoSnapshot, createSequenceMediaItem } from './utils/mediaUtils';
@@ -1621,8 +1623,7 @@ export default function App() {
   const cancelCrop = () => {
     if (cropSnapshot.current) {
       const {id, image} = cropSnapshot.current;
-      const keys: Array<'scale' | 'offsetX' | 'offsetY' | 'rotation'> = ['scale', 'offsetX', 'offsetY', 'rotation'];
-      keys.forEach(key => updateActiveImageProp(id, key, image[key] ?? (key === 'scale' ? 1 : 0)));
+      updateActiveImageProps(id, { scale: image.scale ?? 1, offsetX: image.offsetX ?? 0, offsetY: image.offsetY ?? 0, rotation: image.rotation ?? 0 });
     }
     cropSnapshot.current = null; setEditingImageRegionId(null);
   };
@@ -1640,7 +1641,7 @@ export default function App() {
   const handleImageRotate90 = (regionId: string) => {
     const currentImg = activePageData.dynamicImages?.[regionId] || activeGraphicData.dynamicImages?.[regionId];
     const currentRot = currentImg?.rotation || 0;
-    const nextRot = (currentRot + 90) % 360;
+    const nextRot = normalizeRotation(currentRot + 90);
     updateActiveImageProp(regionId, 'rotation', nextRot);
   };
 
@@ -2126,7 +2127,40 @@ export default function App() {
     });
   };
 
-  const updateActiveImageProp = (regionId: string, prop: keyof GraphicData['dynamicImages'][string], value: any) => {
+  /** Natural size of an image already decoded for panning, or null while it is still loading. */
+  const getDecodedImageSize = (url?: string) => {
+    if (!url) return null;
+    let img = panImageCacheRef.current.get(url);
+    if (!img) {
+      img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.src = url;
+      panImageCacheRef.current.set(url, img);
+    }
+    return img.complete && img.naturalWidth > 0 ? { width: img.naturalWidth, height: img.naturalHeight } : null;
+  };
+
+  /** Keep stored zoom/pan inside the "always covers the frame" limits, so controls never have dead zones. */
+  const clampImageToFrame = (regionId: string, data: any) => {
+    const region = (editingTemplate.regions || []).find(r => r.id === regionId);
+    if (!region || region.objectFit === 'fill' || region.objectFit === 'contain') return data;
+    const size = getDecodedImageSize(data.url || region.placeholderImage);
+    if (!size) return { ...data, scale: Math.max(1, data.scale ?? 1) };
+    const padding = Math.max(0, region.padding || 0);
+    const placement = computeCoverPlacement({
+      imageWidth: size.width, imageHeight: size.height,
+      frameWidth: region.width - padding * 2, frameHeight: region.height - padding * 2,
+      scale: data.scale, offsetX: data.offsetX, offsetY: data.offsetY, rotation: data.rotation,
+    });
+    return { ...data, scale: placement.scale, offsetX: Math.round(placement.offsetX), offsetY: Math.round(placement.offsetY) };
+  };
+
+  const updateActiveImageProp = (regionId: string, prop: keyof GraphicData['dynamicImages'][string], value: any) =>
+    updateActiveImageProps(regionId, { [prop]: value });
+
+  const updateActiveImageProps = (regionId: string, patch: Partial<GraphicData['dynamicImages'][string]>) => {
+    const touchesPlacement = ['scale', 'offsetX', 'offsetY', 'rotation'].some(key => key in patch);
+    const apply = (imgData: any) => touchesPlacement ? clampImageToFrame(regionId, { ...imgData, ...patch }) : { ...imgData, ...patch };
     // 1. Update generatedPages if active
     if (generatedPages.length > 0) {
       setGeneratedPages(prev => prev.map((p, idx) => {
@@ -2142,10 +2176,7 @@ export default function App() {
             ...p,
             dynamicImages: {
               ...p.dynamicImages,
-              [regionId]: {
-                ...imgData,
-                [prop]: value
-              }
+              [regionId]: apply(imgData)
             }
           };
         }
@@ -2169,10 +2200,7 @@ export default function App() {
           ...current,
           dynamicImages: {
             ...current.dynamicImages,
-            [regionId]: {
-              ...imgData,
-              [prop]: value
-            }
+            [regionId]: apply(imgData)
           }
         }
       };
@@ -4381,7 +4409,7 @@ export default function App() {
   // Canvas touch & gesture refs
   const hasMovedRef = useRef<boolean>(false);
   const touchStartClientRef = useRef<{ clientX: number; clientY: number } | null>(null);
-  const pinchCropRef = useRef<{ startDist: number; startScale: number } | null>(null);
+  const pinchCropRef = useRef<{ startDist: number; startScale: number; startAngle: number; startRotation: number } | null>(null);
 
   // Pointer/Touch interactions on Canvas for repositioning layers and resizing them
   const handleCanvasPointerDown = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
@@ -4399,11 +4427,16 @@ export default function App() {
       const t1 = e.touches[0];
       const t2 = e.touches[1];
       const dist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
-      const curImg = activePageData.dynamicImages?.[editingImageRegionId] || { scale: 1.0 };
+      const curImg = activePageData.dynamicImages?.[editingImageRegionId] || { scale: 1.0, rotation: 0 };
       pinchCropRef.current = {
         startDist: dist,
-        startScale: curImg.scale ?? 1.0
+        startScale: curImg.scale ?? 1.0,
+        startAngle: Math.atan2(t2.clientY - t1.clientY, t2.clientX - t1.clientX),
+        startRotation: curImg.rotation ?? 0,
       };
+      // A second finger ends any one-finger pan that was in progress.
+      dragStartRef.current = null;
+      setIsDragging(false);
       return;
     }
 
@@ -4563,7 +4596,12 @@ export default function App() {
       if (pinchCropRef.current.startDist > 10) {
         const factor = dist / pinchCropRef.current.startDist;
         const newScale = Math.max(1, Math.min(6.0, parseFloat((pinchCropRef.current.startScale * factor).toFixed(2))));
-        updateActiveImageProp(editingImageRegionId, 'scale', newScale);
+        // Twisting two fingers rotates the photo; it snaps to straight angles when close to them.
+        const angle = Math.atan2(t2.clientY - t1.clientY, t2.clientX - t1.clientX);
+        let rotation = normalizeRotation(pinchCropRef.current.startRotation + ((angle - pinchCropRef.current.startAngle) * 180) / Math.PI);
+        const nearestQuarter = Math.round(rotation / 90) * 90;
+        if (Math.abs(rotation - nearestQuarter) < 4) rotation = normalizeRotation(nearestQuarter);
+        updateActiveImageProps(editingImageRegionId, { scale: newScale, rotation: Math.round(rotation * 2) / 2 });
       }
       return;
     }
@@ -4618,47 +4656,8 @@ export default function App() {
       let newOffsetX = Math.round(ref.startX + dx);
       let newOffsetY = Math.round(ref.startY + dy);
 
-      // Görselin pan (kaydırma) sınırlarını hesaplama ve clamp işlemi (bölge dışına çıkmayı önleme)
-      const imgData = activePageData.dynamicImages[ref.elementId];
-      if (region && imgData && imgData.url) {
-        let img = panImageCacheRef.current.get(imgData.url);
-        if (!img) {
-          img = new Image();
-          img.src = imgData.url;
-          panImageCacheRef.current.set(imgData.url, img);
-        }
-        if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
-          const imgRatio = img.naturalWidth / img.naturalHeight;
-          const regRatio = region.width / region.height;
-          let drawWidth, drawHeight;
-          
-          // Cover mantığıyla çizim boyutlarını hesapla
-          if (imgRatio > regRatio) {
-            drawHeight = region.height;
-            drawWidth = region.height * imgRatio;
-          } else {
-            drawWidth = region.width;
-            drawHeight = region.width / imgRatio;
-          }
-          
-          const scaleFactor = imgData.scale || 1.0;
-          const finalDrawWidth = drawWidth * scaleFactor;
-          const finalDrawHeight = drawHeight * scaleFactor;
-
-          // Kayabilecek maksimum offset miktarları
-          const maxOffsetX = Math.max(0, (finalDrawWidth - region.width) / 2);
-          const maxOffsetY = Math.max(0, (finalDrawHeight - region.height) / 2);
-
-          // Sınırları uygulama
-          if (newOffsetX > maxOffsetX) newOffsetX = Math.round(maxOffsetX);
-          if (newOffsetX < -maxOffsetX) newOffsetX = Math.round(-maxOffsetX);
-          if (newOffsetY > maxOffsetY) newOffsetY = Math.round(maxOffsetY);
-          if (newOffsetY < -maxOffsetY) newOffsetY = Math.round(-maxOffsetY);
-        }
-      }
-
-      updateActiveImageProp(ref.elementId, 'offsetX', newOffsetX);
-      updateActiveImageProp(ref.elementId, 'offsetY', newOffsetY);
+      // Limits (photo must keep covering the frame, also when rotated) are applied in updateActiveImageProps.
+      updateActiveImageProps(ref.elementId, { offsetX: newOffsetX, offsetY: newOffsetY });
     } else if (dragStartRef.current.mode === 'resize' && dragStartRef.current.resizeHandle) {
       const ref = dragStartRef.current;
       const isLocked = ref.elementType === 'region'
@@ -5546,7 +5545,8 @@ export default function App() {
       {workspaceScreen === 'editor' && aiError && <div role="alert" className="workspace-warning">{aiError}</div>}
       {/* WORKSPACE AREA: 3-COLUMN MODERN CANVAS LAYOUT */}
       <main
-        data-work-editor-open={(!!selectedNodeId || !!workQuickEditorTab) && !templateEditing && workspaceScreen === 'editor'}
+        data-work-editor-open={(!!selectedNodeId || !!workQuickEditorTab) && !editingImageRegionId && !templateEditing && workspaceScreen === 'editor'}
+        data-image-crop={!!editingImageRegionId}
         data-template-sheet-open={templateEditing && workspaceScreen === 'editor' && (!!selectedNodeId || !!leftDrawerTab)}
         className={`${workspaceScreen !== 'editor' ? 'workspace-editor-hidden' : ''} flex-1 flex flex-row overflow-hidden bg-[#18181A] transition-colors duration-300 relative`}
       >
@@ -5700,8 +5700,29 @@ export default function App() {
             <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.03)_1px,transparent_1px)] [background-size:24px_24px] pointer-events-none" />
 
             {/* Interactive in-frame image pan & zoom floating toolbar */}
+            {/* Phones: no panel over the photo - pinch to zoom, twist to rotate, drag to move. */}
             {editingImageRegionId && (
-              <div className="absolute top-2 sm:top-4 z-40 bg-[#161719]/95 backdrop-blur-md border border-[#34C759]/60 text-white rounded-2xl shadow-2xl p-2.5 sm:p-3 flex flex-col sm:flex-row items-center gap-2 max-w-[95vw] sm:max-w-2xl mx-auto animate-fade-in">
+              <div className="sm:hidden absolute bottom-3 inset-x-3 z-40 flex items-center gap-2 rounded-2xl bg-[#161719]/90 backdrop-blur-md border border-white/10 p-2 shadow-2xl animate-fade-in">
+                <span className="flex-1 min-w-0 px-1 text-[12px] leading-tight text-white/70">İki parmakla yakınlaştır veya döndür, tek parmakla kaydır</span>
+                <button
+                  type="button"
+                  onClick={cancelCrop}
+                  className="min-h-[44px] px-3 rounded-xl bg-white/10 text-white/85 text-[13px] font-semibold active:scale-95 cursor-pointer"
+                >
+                  Vazgeç
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingImageRegionId(null)}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#34C759] text-black text-[13px] font-black flex items-center gap-1 active:scale-95 cursor-pointer"
+                >
+                  <Check className="w-4 h-4 stroke-[3]" /> Bitti
+                </button>
+              </div>
+            )}
+
+            {editingImageRegionId && (
+              <div className="hidden sm:flex absolute top-2 sm:top-4 z-40 bg-[#161719]/95 backdrop-blur-md border border-[#34C759]/60 text-white rounded-2xl shadow-2xl p-2.5 sm:p-3 flex-col sm:flex-row items-center gap-2 max-w-[95vw] sm:max-w-2xl mx-auto animate-fade-in">
                 <div className="flex items-center justify-between w-full sm:w-auto gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="p-1 bg-[#34C759]/20 text-[#34C759] rounded-lg shrink-0">
@@ -5760,7 +5781,7 @@ export default function App() {
 
                   <input
                     type="range"
-                    min={0.2}
+                    min={1}
                     max={4.0}
                     step={0.05}
                     value={activePageData.dynamicImages?.[editingImageRegionId]?.scale || 1.0}
@@ -5771,20 +5792,26 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => {
-                      updateActiveImageProp(editingImageRegionId, 'scale', 1.0);
-                      updateActiveImageProp(editingImageRegionId, 'offsetX', 0);
-                      updateActiveImageProp(editingImageRegionId, 'offsetY', 0);
-                    }}
-                    className="p-1 text-white/50 hover:text-white rounded hover:bg-white/10 cursor-pointer"
-                    title="Merkeze Sıfırla"
+                    onClick={() => updateActiveImageProps(editingImageRegionId, { scale: 1, offsetX: 0, offsetY: 0, rotation: 0 })}
+                    className="w-10 h-10 sm:w-7 sm:h-7 grid place-items-center text-white/60 hover:text-white rounded-lg hover:bg-white/10 cursor-pointer"
+                    title="Konumu, yakınlaştırmayı ve açıyı sıfırla"
+                    aria-label="Sıfırla"
                   >
-                    <RotateCcw className="w-3 h-3" />
+                    <RotateCcw className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
+                <div className="w-full sm:w-56 bg-black/50 px-2.5 py-1.5 rounded-xl border border-white/10">
+                  <ImageRotationControl
+                    compact
+                    accent="#34C759"
+                    rotation={activePageData.dynamicImages?.[editingImageRegionId]?.rotation || 0}
+                    onChange={degrees => updateActiveImageProp(editingImageRegionId, 'rotation', degrees)}
+                  />
+                </div>
+
                 <div className="hidden sm:flex items-center gap-2 ml-auto">
-                  <span className="text-[10px] text-white/50">Sürükleyin / tekerlek veya +/- ile yakınlaştırın</span>
+                  <span className="text-[11px] text-white/50">Sürükleyin · tekerlek veya +/- ile yakınlaştırın</span>
                   <button
                     type="button"
                     onClick={() => setEditingImageRegionId(null)}

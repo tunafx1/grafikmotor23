@@ -287,6 +287,12 @@
   /* Quick editor sheet: every control reachable with a finger (44px guideline, 40px minimum). */
   #graphics-engine-app .work-quick-editor button { min-height: 40px; min-width: 40px; }
 
+  /* In-frame photo editing: nothing on top of the photo except the small done bar. */
+  #graphics-engine-app main[data-work-editor-open="true"] .workspace-canvas-zoom,
+  #graphics-engine-app main[data-image-crop="true"] .workspace-canvas-zoom,
+  #graphics-engine-app main[data-image-crop="true"] .workspace-filmstrip { display: none !important; }
+  #graphics-engine-app main[data-image-crop="true"] #canvas-viewport { padding-bottom: 84px !important; }
+
   /* Zoom pill: real tap targets. */
   #graphics-engine-app .workspace-canvas-zoom button { min-width: 40px !important; min-height: 40px !important; }
 }

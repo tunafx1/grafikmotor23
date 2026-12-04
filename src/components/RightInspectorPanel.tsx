@@ -41,6 +41,7 @@ import {
   Crosshair,
   MoveHorizontal
 } from 'lucide-react';
+import { ImageRotationControl } from './ImageRotationControl';
 import { DesignTemplate, Region, FixedElement, TextStyle, TextRole } from '../types';
 import { primaryFontFamily } from '../canvasRenderer';
 import { IMAGE_ACCEPT, normalizeImageFile } from '../utils/heicUtils';
@@ -1299,7 +1300,7 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
                     </div>
                     <input
                       type="range"
-                      min="0.5"
+                      min="1"
                       max="3.0"
                       step="0.05"
                       value={imgData.scale || 1.0}
@@ -1310,19 +1311,11 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
                 )}
 
                 {updateActiveImageProp && (
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-xs text-[rgba(255,255,255,0.7)] font-medium">Döndürme</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const cur = imgData.rotation || 0;
-                        updateActiveImageProp(r.id, 'rotation', (cur + 90) % 360);
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-[#1D1D1F] border border-[rgba(255,255,255,0.1)] text-xs text-white hover:bg-white/10 flex items-center space-x-1 transition cursor-pointer active:scale-95"
-                    >
-                      <RotateCw size={13} />
-                      <span>+90° ({imgData.rotation || 0}°)</span>
-                    </button>
+                  <div className="pt-1">
+                    <ImageRotationControl
+                      rotation={imgData.rotation || 0}
+                      onChange={degrees => updateActiveImageProp(r.id, 'rotation', degrees)}
+                    />
                   </div>
                 )}
               </div>

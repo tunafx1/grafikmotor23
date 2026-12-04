@@ -1,3 +1,4 @@
+import { computeCoverPlacement } from './imageCover';
 import { DesignTemplate, Region } from '../types';
 import { renderTemplateToCanvas } from '../canvasRenderer';
 
@@ -24,27 +25,21 @@ function drawVideoFrameToCanvas(
 ) {
   const vidWidth = video.videoWidth || reg.width;
   const vidHeight = video.videoHeight || reg.height;
-  const imgRatio = vidWidth / (vidHeight || 1);
-  const regRatio = reg.width / (reg.height || 1);
-  let drawWidth = reg.width;
-  let drawHeight = reg.height;
 
-  if (imgRatio > regRatio) {
-    drawWidth = reg.height * imgRatio;
-  } else {
-    drawHeight = reg.width / imgRatio;
-  }
-
-  const scaleFactor = videoData?.scale ?? 1.0;
-  const offsetX = videoData?.offsetX ?? 0;
-  const offsetY = videoData?.offsetY ?? 0;
   const rotation = videoData?.rotation ?? 0;
+  // Same rule as photos: the video always fills its frame, even when panned or rotated.
+  const placement = computeCoverPlacement({
+    imageWidth: vidWidth, imageHeight: vidHeight, frameWidth: reg.width, frameHeight: reg.height,
+    scale: videoData?.scale, offsetX: videoData?.offsetX, offsetY: videoData?.offsetY, rotation,
+  });
+  const offsetX = placement.offsetX;
+  const offsetY = placement.offsetY;
 
   const centerX = reg.x + reg.width / 2;
   const centerY = reg.y + reg.height / 2;
 
-  const finalDrawWidth = drawWidth * scaleFactor;
-  const finalDrawHeight = drawHeight * scaleFactor;
+  const finalDrawWidth = placement.drawWidth;
+  const finalDrawHeight = placement.drawHeight;
 
   ctx.save();
   ctx.scale(scale, scale);

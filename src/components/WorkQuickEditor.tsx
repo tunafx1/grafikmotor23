@@ -6,6 +6,7 @@ import {
   ArrowUp, ArrowDown, ArrowLeft as ArrowLeftIcon, ArrowRight as ArrowRightIcon, Crop, Trash2, Frame, Layers, Sparkles, Eye, EyeOff, Stamp
 } from 'lucide-react';
 import type { DesignTemplate, FixedElement, Region } from '../types';
+import { ImageRotationControl } from './ImageRotationControl';
 import { IMAGE_ACCEPT } from '../utils/heicUtils';
 
 type WorkAlignment = 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom' | 'center-both';
@@ -897,23 +898,10 @@ export function WorkQuickEditor(props: {
                       />
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-white/70">
-                        <span>Döndürme Açısı</span>
-                        <span className="font-mono text-[#FF6B1A] font-bold">
-                          {((((imgData.rotation ?? 0) + 180) % 360 + 360) % 360 - 180).toFixed(0)}°
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-180}
-                        max={180}
-                        step={1}
-                        value={(((imgData.rotation ?? 0) + 180) % 360 + 360) % 360 - 180}
-                        onChange={event => props.onUpdateImageProp(selected.id, 'rotation', Number(event.target.value))}
-                        className="w-full accent-[#FF6B1A] cursor-pointer"
-                      />
-                    </div>
+                    <ImageRotationControl
+                      rotation={imgData.rotation ?? 0}
+                      onChange={degrees => props.onUpdateImageProp(selected.id, 'rotation', degrees)}
+                    />
                   </div>
                 </div>
               )}

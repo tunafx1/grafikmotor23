@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Play, Pause, Volume2, VolumeX, X, Film } from 'lucide-react';
 import { Region } from '../types';
+import { computeCoverPlacement } from '../utils/imageCover';
 
 export interface CanvasVideoOverlayProps {
   templateWidth: number;
@@ -50,6 +51,7 @@ function SingleVideoPlayer({
   const [duration, setDuration] = useState<number>(0);
   const [progress, setProgress] = useState<number>(0);
   const [hasError, setHasError] = useState<boolean>(false);
+  const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(null);
 
   useEffect(() => {
     const v = videoRef.current;
@@ -111,10 +113,18 @@ function SingleVideoPlayer({
   const heightPercent = (reg.height / templateHeight) * 100;
   const pixelRadius = Math.round(((reg.borderRadius || 0) / templateWidth) * displayWidth);
 
-  const scale = imgData?.scale ?? 1.0;
-  const offsetX = imgData?.offsetX ?? 0;
-  const offsetY = imgData?.offsetY ?? 0;
   const rotation = imgData?.rotation ?? 0;
+  // Match the canvas/export rule: the video always covers its frame (CSS object-fit gives the base cover).
+  const placement = computeCoverPlacement({
+    imageWidth: videoSize?.width || reg.width, imageHeight: videoSize?.height || reg.height,
+    frameWidth: reg.width, frameHeight: reg.height,
+    scale: imgData?.scale, offsetX: imgData?.offsetX, offsetY: imgData?.offsetY, rotation,
+  });
+  const baseCoverWidth = videoSize && videoSize.width / videoSize.height > reg.width / reg.height
+    ? reg.height * (videoSize.width / videoSize.height) : reg.width;
+  const scale = placement.drawWidth / baseCoverWidth;
+  const offsetX = placement.offsetX;
+  const offsetY = placement.offsetY;
 
   const translateXPercent = reg.width > 0 ? (offsetX / reg.width) * 100 : 0;
   const translateYPercent = reg.height > 0 ? (offsetY / reg.height) * 100 : 0;
@@ -158,6 +168,7 @@ function SingleVideoPlayer({
             onPause={() => setIsPaused(true)}
             onClick={togglePlay}
             onError={() => setHasError(true)}
+            onLoadedMetadata={event => { const v = event.currentTarget; if (v.videoWidth && v.videoHeight) setVideoSize({ width: v.videoWidth, height: v.videoHeight }); }}
             style={{
               width: '100%',
               height: '100%',

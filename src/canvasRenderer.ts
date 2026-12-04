@@ -1,3 +1,4 @@
+import { computeCoverPlacement } from './utils/imageCover';
 import { GraphicData, DesignTemplate, TextStyle, Region, FixedElement } from './types';
 
 interface TextSpan {
@@ -868,17 +869,29 @@ async function renderTemplateFrame(
               drawHeight = contentWidth / imgRatio;
             }
 
-            const scaleFactor = customImgData?.scale ?? 1.0;
-            const offsetX = customImgData?.offsetX ?? 0;
-            const offsetY = customImgData?.offsetY ?? 0;
             const rotation = customImgData?.rotation ?? 0; // In degrees
+            let offsetX = customImgData?.offsetX ?? 0;
+            let offsetY = customImgData?.offsetY ?? 0;
+            let finalDrawWidth = drawWidth * (customImgData?.scale ?? 1.0);
+            let finalDrawHeight = drawHeight * (customImgData?.scale ?? 1.0);
+
+            // Cover frames: the photo always fills the frame - never smaller than it, and no
+            // empty corner after pan or rotation (rotation zooms in just enough).
+            if (reg.objectFit !== 'fill' && reg.objectFit !== 'contain') {
+              const placement = computeCoverPlacement({
+                imageWidth: img.width, imageHeight: img.height,
+                frameWidth: contentWidth, frameHeight: contentHeight,
+                scale: customImgData?.scale, offsetX, offsetY, rotation,
+              });
+              finalDrawWidth = placement.drawWidth;
+              finalDrawHeight = placement.drawHeight;
+              offsetX = placement.offsetX;
+              offsetY = placement.offsetY;
+            }
 
             // Center of the image container
             const centerX = contentX + contentWidth / 2;
             const centerY = contentY + contentHeight / 2;
-
-            const finalDrawWidth = drawWidth * scaleFactor;
-            const finalDrawHeight = drawHeight * scaleFactor;
 
             let hasRenderedShadowBuffer = false;
             // Canvas clipping normally cuts off an image's shadow. Render a clipped
