@@ -339,3 +339,14 @@
   }
 }
 
+/* In-frame photo editing (all sizes): keep the photo clear of the small done bar. */
+#graphics-engine-app main[data-image-crop="true"] #canvas-viewport { padding-bottom: 84px; }
+#graphics-engine-app main[data-image-crop="true"] .workspace-canvas-zoom { display: none !important; }
+@media (min-width: 640px) {
+  #graphics-engine-app #canvas-viewport > .crop-done-bar { left: 50%; right: auto; width: min(600px, calc(100% - 24px)); transform: translateX(-50%); }
+}
+/* Phones/tablets: in-frame photo editing gets the whole stage; sheets come back afterwards. */
+@media (max-width: 1023px) {
+  #graphics-engine-app main[data-image-crop="true"] .workspace-inspector,
+  #graphics-engine-app main[data-image-crop="true"] .workspace-tool-drawer { display: none !important; }
+}

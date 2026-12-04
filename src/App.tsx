@@ -87,7 +87,7 @@ import {
 
 import { DesignTemplate, TextStyle, Region, FixedElement, GraphicData, TemplatePage, SequenceMediaItem } from './types';
 import { computeCoverPlacement, normalizeRotation } from './utils/imageCover';
-import { ImageRotationControl } from './components/ImageRotationControl';
+import { CORNER_HANDLES, cursorForHandle, handlesForLayer, hitHandle, layerBox, pointerAngle, pointInBox, resizeFromHandle, rotateHandleFitsBelow, rotationFromPointer, ROTATE_HANDLE_GAP_PX, snapRotation, type HandleId, type TransformBox } from './utils/transformHandles';
 import { TEMPLATE_PRESETS } from './presets';
 import { renderTemplateToCanvas } from './canvasRenderer';
 import { isMediaVideo, extractVideoSnapshot, createSequenceMediaItem } from './utils/mediaUtils';
@@ -758,11 +758,21 @@ export default function App() {
     startY: number;
     mouseStartX: number;
     mouseStartY: number;
-    mode?: 'drag' | 'resize' | 'image-pan';
-    resizeHandle?: 'TL' | 'TR' | 'BL' | 'BR';
-    startWidth?: number;
-    startHeight?: number;
+    mode?: 'drag' | 'resize' | 'rotate' | 'image-pan' | 'crop-zoom' | 'crop-rotate';
+    handle?: HandleId;
+    startBox?: TransformBox;
+    startFontSize?: number;
+    isCircle?: boolean;
+    /** crop-zoom / crop-rotate: photo centre and the values at gesture start. */
+    pivotX?: number;
+    pivotY?: number;
+    startDist?: number;
+    startScale?: number;
+    frameRotation?: number;
+    startAngle?: number;
+    startRotation?: number;
   } | null>(null);
+  const [canvasCursor, setCanvasCursor] = useState<string>('default');
   // Cache loaded <img> elements by URL so image-pan clamp math doesn't allocate a
   // fresh Image() on every pointermove while the user drags.
   const panImageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -1629,7 +1639,13 @@ export default function App() {
   };
   useEffect(() => {
     if (!editingImageRegionId) return;
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') cancelCrop(); };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') cancelCrop();
+      // Enter keeps the changes (unless typing in a field).
+      else if (event.key === 'Enter' && !(event.target as HTMLElement)?.closest?.('input, textarea, [contenteditable="true"]')) {
+        cropSnapshot.current = null; setEditingImageRegionId(null);
+      }
+    };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
   }, [editingImageRegionId, activePageData.id]);
@@ -4409,7 +4425,42 @@ export default function App() {
   // Canvas touch & gesture refs
   const hasMovedRef = useRef<boolean>(false);
   const touchStartClientRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  // Design-space point of the last touch start: the first tap of a double-tap may open a sheet
+  // and move the canvas, so the second tap must act on what was under the finger the first time.
+  const touchStartDesignRef = useRef<{ x: number; y: number } | null>(null);
   const pinchCropRef = useRef<{ startDist: number; startScale: number; startAngle: number; startRotation: number } | null>(null);
+
+  /** The photo being edited inside its frame, as a rotated box in design coordinates. */
+  const getCropPhotoBox = (regionId: string): { box: TransformBox; frame: Region } | null => {
+    const frame = (editingTemplate.regions || []).find(r => r.id === regionId);
+    if (!frame) return null;
+    const data = activePageData.dynamicImages?.[regionId] || {};
+    const size = getDecodedImageSize((data as any).url || frame.placeholderImage);
+    if (!size) return null;
+    const padding = Math.max(0, frame.padding || 0);
+    const placement = computeCoverPlacement({
+      imageWidth: size.width, imageHeight: size.height,
+      frameWidth: frame.width - padding * 2, frameHeight: frame.height - padding * 2,
+      scale: (data as any).scale, offsetX: (data as any).offsetX, offsetY: (data as any).offsetY, rotation: (data as any).rotation,
+    });
+    const angle = ((frame.rotation || 0) * Math.PI) / 180;
+    const cx = frame.x + frame.width / 2 + placement.offsetX * Math.cos(angle) - placement.offsetY * Math.sin(angle);
+    const cy = frame.y + frame.height / 2 + placement.offsetX * Math.sin(angle) + placement.offsetY * Math.cos(angle);
+    return {
+      frame,
+      box: { x: cx - placement.drawWidth / 2, y: cy - placement.drawHeight / 2, width: placement.drawWidth, height: placement.drawHeight, rotation: (frame.rotation || 0) + ((data as any).rotation || 0) },
+    };
+  };
+
+  /** Selected layer with its transform box and the handles it offers. */
+  const getSelectedTransformTarget = () => {
+    if (!selectedNodeId) return null;
+    const region = (editingTemplate.regions || []).find(r => r.id === selectedNodeId);
+    if (region) return { el: region as Region | FixedElement, type: 'region' as const, box: layerBox(region, true), handles: region.locked ? [] : handlesForLayer(region, true) };
+    const fixed = (editingTemplate.fixedElements || []).find(el => el.id === selectedNodeId);
+    if (fixed) return { el: fixed as Region | FixedElement, type: 'fixed' as const, box: layerBox(fixed, false), handles: fixed.locked ? [] : handlesForLayer(fixed, false) };
+    return null;
+  };
 
   // Pointer/Touch interactions on Canvas for repositioning layers and resizing them
   const handleCanvasPointerDown = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
@@ -4463,91 +4514,73 @@ export default function App() {
 
     const x = relativeX * scaleX;
     const y = relativeY * scaleY;
+    touchStartDesignRef.current = { x, y };
 
-    // If in-frame image positioning/crop is active, drag the image content inside the frame
+    // Screen-pixel sizes converted to design units (handles stay finger/mouse sized at any zoom).
+    const isTouch = 'touches' in e;
+    const hitRadius = (isTouch ? 26 : 14) * Math.max(scaleX, scaleY);
+    const rotateGap = ROTATE_HANDLE_GAP_PX * Math.max(scaleX, scaleY);
+
+    // In-frame photo editing: corners zoom, round handle rotates, inside drags the photo.
     if (editingImageRegionId) {
       const activeReg = (editingTemplate.regions || []).find(r => r.id === editingImageRegionId);
-      if (activeReg && !activeReg.locked) {
-        if (x >= activeReg.x && x <= activeReg.x + activeReg.width && y >= activeReg.y && y <= activeReg.y + activeReg.height) {
-          const imgData = activePageData.dynamicImages[editingImageRegionId] || {
-            offsetX: 0,
-            offsetY: 0,
-            scale: 1.0,
-            rotation: 0
-          };
-          dragStartRef.current = {
-            elementId: editingImageRegionId,
-            elementType: 'region',
-            startX: imgData.offsetX ?? 0,
-            startY: imgData.offsetY ?? 0,
-            mouseStartX: x,
-            mouseStartY: y,
-            mode: 'image-pan' as any
-          };
-          setIsDragging(true);
-          return;
-        } else if (!isMobile) {
-          // On desktop, clicking outside active crop zone exits crop mode
-          setEditingImageRegionId(null);
-        }
-      } else {
-        setEditingImageRegionId(null);
+      if (!activeReg || activeReg.locked) { setEditingImageRegionId(null); return; }
+      const crop = getCropPhotoBox(editingImageRegionId);
+      const imgData = activePageData.dynamicImages[editingImageRegionId] || { offsetX: 0, offsetY: 0, scale: 1.0, rotation: 0 };
+      // Handles sit on the frame (always on the canvas): corners zoom the photo, round handle rotates it.
+      const frameBox = layerBox(activeReg, true);
+      const rotateBelow = rotateHandleFitsBelow(frameBox, currentTemplate.height, rotateGap);
+      const photoHandle = hitHandle(frameBox, x, y, [...CORNER_HANDLES, 'rotate'], hitRadius, rotateGap, rotateBelow);
+      if (photoHandle) {
+        const pivotX = frameBox.x + frameBox.width / 2;
+        const pivotY = frameBox.y + frameBox.height / 2;
+        dragStartRef.current = {
+          elementId: editingImageRegionId, elementType: 'region', startX: 0, startY: 0, mouseStartX: x, mouseStartY: y,
+          mode: photoHandle === 'rotate' ? 'crop-rotate' : 'crop-zoom', handle: photoHandle,
+          pivotX, pivotY, startDist: Math.max(1, Math.hypot(x - pivotX, y - pivotY)), startScale: imgData.scale ?? 1,
+          frameRotation: activeReg.rotation || 0,
+          startAngle: pointerAngle({ x: pivotX, y: pivotY }, x, y), startRotation: imgData.rotation ?? 0,
+        };
+        setIsDragging(true);
+        return;
       }
+      if (pointInBox(layerBox(activeReg, true), x, y) || (crop && pointInBox(crop.box, x, y))) {
+        dragStartRef.current = {
+          elementId: editingImageRegionId,
+          elementType: 'region',
+          startX: imgData.offsetX ?? 0,
+          startY: imgData.offsetY ?? 0,
+          mouseStartX: x,
+          mouseStartY: y,
+          mode: 'image-pan',
+          frameRotation: activeReg.rotation || 0,
+        };
+        setIsDragging(true);
+        return;
+      }
+      // Clicking/tapping outside the photo finishes editing (keeps the changes).
+      setEditingImageRegionId(null);
       return;
     }
 
-    // First check if user clicked on any resize handles of the currently selected node
-    let isResizeAction = false;
-    let hitHandle: 'TL' | 'TR' | 'BL' | 'BR' | null = null;
-    let selectedElType: 'region' | 'fixed' | null = null;
-    let selectedEl: any = null;
-
-    if (selectedNodeId) {
-      const region = (editingTemplate.regions || []).find(r => r.id === selectedNodeId);
-      if (region) {
-        selectedEl = region;
-        selectedElType = 'region';
-      } else {
-        const fixed = (editingTemplate.fixedElements || []).find(el => el.id === selectedNodeId);
-        if (fixed) {
-          selectedEl = fixed;
-          selectedElType = 'fixed';
-        }
-      }
-
-      // Only allow resizing if the element is NOT locked
-      if (selectedEl && !selectedEl.locked) {
-        const hitRadius = 22 * Math.max(scaleX, scaleY);
-        const corners = [
-          { handle: 'TL', cx: selectedEl.x, cy: selectedEl.y },
-          { handle: 'TR', cx: selectedEl.x + selectedEl.width, cy: selectedEl.y },
-          { handle: 'BL', cx: selectedEl.x, cy: selectedEl.y + selectedEl.height },
-          { handle: 'BR', cx: selectedEl.x + selectedEl.width, cy: selectedEl.y + selectedEl.height }
-        ] as const;
-
-        for (const corner of corners) {
-          const dist = Math.sqrt((x - corner.cx) ** 2 + (y - corner.cy) ** 2);
-          if (dist <= hitRadius) {
-            isResizeAction = true;
-            hitHandle = corner.handle;
-            break;
-          }
-        }
-      }
-    }
-
-    if (isResizeAction && selectedEl && !selectedEl.locked && hitHandle) {
+    // Handles of the selected layer: corners scale (text grows with them), sides change one
+    // dimension, the round handle under the layer rotates it.
+    const target = getSelectedTransformTarget();
+    const handle = target && target.handles.length ? hitHandle(target.box, x, y, target.handles, hitRadius, rotateGap) : null;
+    if (target && handle) {
+      const isCircle = target.type === 'fixed' && (target.el as FixedElement).type === 'shape' && (target.el as FixedElement).shapeType === 'circle';
       dragStartRef.current = {
-        elementId: selectedNodeId!,
-        elementType: selectedElType!,
-        startX: selectedEl.x,
-        startY: selectedEl.y,
+        elementId: target.el.id,
+        elementType: target.type,
+        startX: target.el.x,
+        startY: target.el.y,
         mouseStartX: x,
         mouseStartY: y,
-        mode: 'resize',
-        resizeHandle: hitHandle,
-        startWidth: selectedEl.width,
-        startHeight: selectedEl.height
+        mode: handle === 'rotate' ? 'rotate' : 'resize',
+        handle,
+        startBox: target.box,
+        startFontSize: (target.el as any).textStyle?.fontSize,
+        isCircle,
       };
       setIsDragging(true);
       return;
@@ -4626,7 +4659,30 @@ export default function App() {
       }
     }
 
-    if (!isDragging || !dragStartRef.current) return;
+    if (!isDragging || !dragStartRef.current) {
+      // Mouse hover: show what a press would do (resize arrows follow the layer's rotation).
+      if (!('touches' in e) && canvasRef.current) {
+        const hoverRect = getCanvasContentRect(canvasRef.current, currentTemplate.width, currentTemplate.height);
+        const unit = currentTemplate.width / hoverRect.width;
+        const hx = (clientX - hoverRect.left) * unit;
+        const hy = (clientY - hoverRect.top) * unit;
+        let cursor = 'default';
+        if (editingImageRegionId) {
+          const frame = (editingTemplate.regions || []).find(r => r.id === editingImageRegionId);
+          const frameBox = frame ? layerBox(frame, true) : null;
+          const gap = ROTATE_HANDLE_GAP_PX * unit;
+          const h = frameBox ? hitHandle(frameBox, hx, hy, [...CORNER_HANDLES, 'rotate'], 14 * unit, gap, rotateHandleFitsBelow(frameBox, currentTemplate.height, gap)) : null;
+          cursor = h ? cursorForHandle(h, frameBox!.rotation) : 'move';
+        } else {
+          const target = getSelectedTransformTarget();
+          const h = target && target.handles.length ? hitHandle(target.box, hx, hy, target.handles, 14 * unit, ROTATE_HANDLE_GAP_PX * unit) : null;
+          if (h) cursor = cursorForHandle(h, target!.box.rotation);
+          else if (findTopmostUnlockedElement(editingTemplate, hx, hy, activeGraphicData.hiddenElements || [])) cursor = 'move';
+        }
+        setCanvasCursor(cursor);
+      }
+      return;
+    }
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -4653,12 +4709,28 @@ export default function App() {
         return;
       }
 
-      let newOffsetX = Math.round(ref.startX + dx);
-      let newOffsetY = Math.round(ref.startY + dy);
+      // Offsets live in the frame's own axes: undo the frame rotation on the pointer delta.
+      const frameAngle = ((ref.frameRotation || 0) * Math.PI) / 180;
+      const localDx = dx * Math.cos(frameAngle) + dy * Math.sin(frameAngle);
+      const localDy = -dx * Math.sin(frameAngle) + dy * Math.cos(frameAngle);
+      let newOffsetX = Math.round(ref.startX + localDx);
+      let newOffsetY = Math.round(ref.startY + localDy);
 
       // Limits (photo must keep covering the frame, also when rotated) are applied in updateActiveImageProps.
       updateActiveImageProps(ref.elementId, { offsetX: newOffsetX, offsetY: newOffsetY });
-    } else if (dragStartRef.current.mode === 'resize' && dragStartRef.current.resizeHandle) {
+    } else if (dragStartRef.current.mode === 'crop-zoom' || dragStartRef.current.mode === 'crop-rotate') {
+      const ref = dragStartRef.current;
+      if (ref.mode === 'crop-zoom') {
+        // Corner distance from the photo centre drives the zoom; it can't go below the frame.
+        const factor = Math.hypot(x - ref.pivotX!, y - ref.pivotY!) / (ref.startDist || 1);
+        updateActiveImageProp(ref.elementId, 'scale', Math.min(6, Math.max(1, Math.round((ref.startScale ?? 1) * factor * 100) / 100)));
+      } else {
+        // Relative to where the drag started, so the photo doesn't jump to the handle's angle.
+        const shift = !('touches' in e) && (e as React.MouseEvent).shiftKey;
+        const delta = pointerAngle({ x: ref.pivotX!, y: ref.pivotY! }, x, y) - (ref.startAngle ?? 0);
+        updateActiveImageProp(ref.elementId, 'rotation', snapRotation((ref.startRotation ?? 0) + delta, { step: shift ? 15 : undefined }));
+      }
+    } else if ((dragStartRef.current.mode === 'resize' || dragStartRef.current.mode === 'rotate') && dragStartRef.current.startBox && dragStartRef.current.handle) {
       const ref = dragStartRef.current;
       const isLocked = ref.elementType === 'region'
         ? editingTemplate.regions.find(r => r.id === ref.elementId)?.locked
@@ -4668,46 +4740,28 @@ export default function App() {
         setIsDragging(false);
         return;
       }
+      const apply = (updates: Record<string, any>) => ref.elementType === 'region'
+        ? handleRegionPropertiesChange(ref.elementId, updates as Partial<Region>)
+        : handleFixedElementPropertiesChange(ref.elementId, updates as Partial<FixedElement>);
 
-      const startX = ref.startX;
-      const startY = ref.startY;
-      const startWidth = ref.startWidth ?? 20;
-      const startHeight = ref.startHeight ?? 20;
-
-      let newX = startX;
-      let newY = startY;
-      let newW = startWidth;
-      let newH = startHeight;
-
-      const minSize = 20;
-
-      if (ref.resizeHandle === 'BR') {
-        newW = Math.max(minSize, startWidth + dx);
-        newH = Math.max(minSize, startHeight + dy);
-      } else if (ref.resizeHandle === 'BL') {
-        newX = Math.min(startX + startWidth - minSize, startX + dx);
-        newW = (startX + startWidth) - newX;
-        newH = Math.max(minSize, startHeight + dy);
-      } else if (ref.resizeHandle === 'TR') {
-        newY = Math.min(startY + startHeight - minSize, startY + dy);
-        newH = (startY + startHeight) - newY;
-        newW = Math.max(minSize, startWidth + dx);
-      } else if (ref.resizeHandle === 'TL') {
-        newX = Math.min(startX + startWidth - minSize, startX + dx);
-        newY = Math.min(startY + startHeight - minSize, startY + dy);
-        newW = (startX + startWidth) - newX;
-        newH = (startY + startHeight) - newY;
-      }
-
-      newX = Math.round(newX);
-      newY = Math.round(newY);
-      newW = Math.round(newW);
-      newH = Math.round(newH);
-
-      if (ref.elementType === 'region') {
-        handleRegionPropertiesChange(ref.elementId, { x: newX, y: newY, width: newW, height: newH });
+      if (ref.mode === 'rotate') {
+        const center = { x: ref.startBox!.x + ref.startBox!.width / 2, y: ref.startBox!.y + ref.startBox!.height / 2 };
+        const shift = !('touches' in e) && (e as React.MouseEvent).shiftKey;
+        apply({ rotation: rotationFromPointer(center, x, y, { step: shift ? 15 : undefined }) });
       } else {
-        handleFixedElementPropertiesChange(ref.elementId, { x: newX, y: newY, width: newW, height: newH });
+        const isCorner = CORNER_HANDLES.includes(ref.handle!);
+        const { box, factor } = resizeFromHandle(ref.startBox!, ref.handle as Exclude<HandleId, 'rotate'>, x, y, { keepRatioOnCorners: isCorner, minWidth: 20, minHeight: 20 });
+        const updates: Record<string, any> = ref.isCircle
+          ? { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), width: Math.round(box.width), height: Math.round(box.width) }
+          : { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) };
+        // Canva behaviour: dragging a corner of a text layer scales the text with the box.
+        const el: any = ref.elementType === 'region'
+          ? editingTemplate.regions.find(r => r.id === ref.elementId)
+          : editingTemplate.fixedElements.find(f => f.id === ref.elementId);
+        if (isCorner && ref.startFontSize && el?.textStyle) {
+          updates.textStyle = { ...el.textStyle, fontSize: Math.max(6, Math.round(ref.startFontSize * factor * 10) / 10) };
+        }
+        apply(updates);
       }
     } else {
       // Normal dragging mode
@@ -4747,9 +4801,10 @@ export default function App() {
     const scaleX = currentTemplate.width / rect.width;
     const scaleY = currentTemplate.height / rect.height;
 
-    const x = relativeX * scaleX;
-    const y = relativeY * scaleY;
+    activateEditAtDesignPoint(relativeX * scaleX, relativeY * scaleY);
+  };
 
+  const activateEditAtDesignPoint = (x: number, y: number) => {
     // Find topmost UNLOCKED element under double click/tap (locked layers pass-through)
     const hitTarget = findTopmostUnlockedElement(
       editingTemplate,
@@ -4780,7 +4835,7 @@ export default function App() {
 
   // Touch screens have no double-click event, so double-tap is detected manually:
   // two touchend events on roughly the same spot within 300ms count as one.
-  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const lastTapRef = useRef<{ time: number; x: number; y: number; designX?: number; designY?: number } | null>(null);
 
   const handleCanvasPointerUp = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
     const wasMoved = hasMovedRef.current;
@@ -4805,9 +4860,10 @@ export default function App() {
           Math.hypot(touch.clientX - last.x, touch.clientY - last.y) < 30;
         if (isDoubleTap) {
           lastTapRef.current = null;
-          handleActivateEditAt(touch.clientX, touch.clientY);
+          if (last.designX !== undefined && last.designY !== undefined) activateEditAtDesignPoint(last.designX, last.designY);
+          else handleActivateEditAt(touch.clientX, touch.clientY);
         } else {
-          lastTapRef.current = { time: now, x: touch.clientX, y: touch.clientY };
+          lastTapRef.current = { time: now, x: touch.clientX, y: touch.clientY, designX: touchStartDesignRef.current?.x, designY: touchStartDesignRef.current?.y };
 
           // On mobile in Single Work mode:
           if (isMobile && isSingleWorkMode) {
@@ -5547,7 +5603,7 @@ export default function App() {
       <main
         data-work-editor-open={(!!selectedNodeId || !!workQuickEditorTab) && !editingImageRegionId && !templateEditing && workspaceScreen === 'editor'}
         data-image-crop={!!editingImageRegionId}
-        data-template-sheet-open={templateEditing && workspaceScreen === 'editor' && (!!selectedNodeId || !!leftDrawerTab)}
+        data-template-sheet-open={templateEditing && workspaceScreen === 'editor' && !editingImageRegionId && (!!selectedNodeId || !!leftDrawerTab)}
         className={`${workspaceScreen !== 'editor' ? 'workspace-editor-hidden' : ''} flex-1 flex flex-row overflow-hidden bg-[#18181A] transition-colors duration-300 relative`}
       >
         
@@ -5700,10 +5756,14 @@ export default function App() {
             <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.03)_1px,transparent_1px)] [background-size:24px_24px] pointer-events-none" />
 
             {/* Interactive in-frame image pan & zoom floating toolbar */}
-            {/* Phones: no panel over the photo - pinch to zoom, twist to rotate, drag to move. */}
+            {/* No panel over the photo: handles on the photo do the work (corners zoom, round handle
+                rotates, drag moves; on phones also pinch / twist). Just a small done bar. */}
             {editingImageRegionId && (
-              <div className="sm:hidden absolute bottom-3 inset-x-3 z-40 flex items-center gap-2 rounded-2xl bg-[#161719]/90 backdrop-blur-md border border-white/10 p-2 shadow-2xl animate-fade-in">
-                <span className="flex-1 min-w-0 px-1 text-[12px] leading-tight text-white/70">İki parmakla yakınlaştır veya döndür, tek parmakla kaydır</span>
+              <div className="crop-done-bar absolute bottom-3 inset-x-3 z-40 flex items-center gap-2 rounded-2xl bg-[#161719]/90 backdrop-blur-md border border-white/10 p-2 shadow-2xl animate-fade-in">
+                <span className="flex-1 min-w-0 px-1 text-[12px] leading-tight text-white/70">
+                  <span className="sm:hidden">İki parmakla yakınlaştır veya döndür, tek parmakla kaydır</span>
+                  <span className="hidden sm:inline">Köşelerden yakınlaştır · yuvarlak tutamaçla döndür (Shift: 15°) · sürükleyerek kaydır</span>
+                </span>
                 <button
                   type="button"
                   onClick={cancelCrop}
@@ -5721,115 +5781,6 @@ export default function App() {
               </div>
             )}
 
-            {editingImageRegionId && (
-              <div className="hidden sm:flex absolute top-2 sm:top-4 z-40 bg-[#161719]/95 backdrop-blur-md border border-[#34C759]/60 text-white rounded-2xl shadow-2xl p-2.5 sm:p-3 flex-col sm:flex-row items-center gap-2 max-w-[95vw] sm:max-w-2xl mx-auto animate-fade-in">
-                <div className="flex items-center justify-between w-full sm:w-auto gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="p-1 bg-[#34C759]/20 text-[#34C759] rounded-lg shrink-0">
-                      <Crop className="w-3.5 h-3.5" />
-                    </span>
-                    <span className="text-[11px] font-bold text-white truncate">Çerçeve İçi Görsel</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 sm:hidden">
-                    <button
-                      type="button"
-                      onClick={() => setEditingImageRegionId(null)}
-                      className="bg-[#34C759] hover:bg-[#2FB350] text-black px-2.5 py-1 rounded-lg text-[10px] font-black uppercase transition cursor-pointer flex items-center gap-1 shadow-sm active:scale-95"
-                    >
-                      <Check className="w-3 h-3 stroke-[3]" />
-                      <span>Uygula</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={cancelCrop}
-                      className="bg-white/10 hover:bg-white/20 text-white/80 px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer active:scale-95"
-                    >
-                      Vazgeç
-                    </button>
-                  </div>
-                </div>
-
-                {/* Touch Zoom Buttons & Slider Controls */}
-                <div className="flex items-center gap-1.5 bg-black/50 px-2 py-1 rounded-xl border border-white/10 w-full sm:w-auto justify-between sm:justify-start">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const cur = activePageData.dynamicImages?.[editingImageRegionId]?.scale || 1.0;
-                      const next = Math.max(1, parseFloat((cur - 0.1).toFixed(2)));
-                      updateActiveImageProp(editingImageRegionId, 'scale', next);
-                    }}
-                    className="w-10 h-10 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white active:scale-95 cursor-pointer"
-                    title="Görseli Küçült"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <span className="text-[11px] font-mono font-bold text-[#34C759] min-w-[42px] text-center">
-                    {Math.round(((activePageData.dynamicImages?.[editingImageRegionId]?.scale) || 1.0) * 100)}%
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const cur = activePageData.dynamicImages?.[editingImageRegionId]?.scale || 1.0;
-                      const next = Math.min(6.0, parseFloat((cur + 0.1).toFixed(2)));
-                      updateActiveImageProp(editingImageRegionId, 'scale', next);
-                    }}
-                    className="w-10 h-10 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white active:scale-95 cursor-pointer"
-                    title="Görseli Büyüt"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-
-                  <input
-                    type="range"
-                    min={1}
-                    max={4.0}
-                    step={0.05}
-                    value={activePageData.dynamicImages?.[editingImageRegionId]?.scale || 1.0}
-                    onChange={(e) => updateActiveImageProp(editingImageRegionId, 'scale', parseFloat(e.target.value))}
-                    className="w-20 sm:w-28 accent-[#34C759] cursor-pointer"
-                    title="Ölçek Kaydırıcı"
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => updateActiveImageProps(editingImageRegionId, { scale: 1, offsetX: 0, offsetY: 0, rotation: 0 })}
-                    className="w-10 h-10 sm:w-7 sm:h-7 grid place-items-center text-white/60 hover:text-white rounded-lg hover:bg-white/10 cursor-pointer"
-                    title="Konumu, yakınlaştırmayı ve açıyı sıfırla"
-                    aria-label="Sıfırla"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <div className="w-full sm:w-56 bg-black/50 px-2.5 py-1.5 rounded-xl border border-white/10">
-                  <ImageRotationControl
-                    compact
-                    accent="#34C759"
-                    rotation={activePageData.dynamicImages?.[editingImageRegionId]?.rotation || 0}
-                    onChange={degrees => updateActiveImageProp(editingImageRegionId, 'rotation', degrees)}
-                  />
-                </div>
-
-                <div className="hidden sm:flex items-center gap-2 ml-auto">
-                  <span className="text-[11px] text-white/50">Sürükleyin · tekerlek veya +/- ile yakınlaştırın</span>
-                  <button
-                    type="button"
-                    onClick={() => setEditingImageRegionId(null)}
-                    className="bg-[#34C759] hover:bg-[#2FB350] text-black px-3 py-1.5 rounded-lg text-[11px] font-black uppercase transition cursor-pointer flex items-center gap-1 shadow-sm active:scale-95"
-                  >
-                    <Check className="w-3.5 h-3.5 stroke-[3]" />
-                    <span>Uygula</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={cancelCrop}
-                    className="bg-white/10 hover:bg-white/20 text-white/80 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer active:scale-95"
-                  >
-                    Vazgeç
-                  </button>
-                </div>
-              </div>
-            )}
 
             {/* The Single Active Canvas */}
             <div 
@@ -5856,7 +5807,7 @@ export default function App() {
                   height: '100%',
                   aspectRatio: `${currentTemplate.width} / ${currentTemplate.height}`,
                   display: 'block',
-                  cursor: isDragging ? 'grabbing' : 'grab'
+                  cursor: isDragging ? (dragStartRef.current?.mode === 'drag' || dragStartRef.current?.mode === 'image-pan' ? 'grabbing' : canvasCursor) : canvasCursor
                 }}
                 className="bg-[#252528] select-none touch-none object-contain"
                 aria-label="Aktif tasarım tuvali"

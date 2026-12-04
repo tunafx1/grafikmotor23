@@ -1,4 +1,5 @@
 import { computeCoverPlacement } from './utils/imageCover';
+import { getHandlePoints, handlesForLayer, layerBox, rotateHandleFitsBelow, ROTATE_HANDLE_GAP_PX, type HandleId, type TransformBox } from './utils/transformHandles';
 import { GraphicData, DesignTemplate, TextStyle, Region, FixedElement } from './types';
 
 interface TextSpan {
@@ -645,6 +646,8 @@ async function renderTemplateFrame(
   const scale = options?.scale || 1;
   const width = template.width * scale;
   const height = template.height * scale;
+  // Bounds of the photo being edited inside its frame (for the crop handles drawn at the end).
+  let cropOverlayBox: TransformBox | null = null;
 
   canvas.width = width;
   canvas.height = height;
@@ -935,13 +938,16 @@ async function renderTemplateFrame(
               }
               ctx.drawImage(img, -finalDrawWidth / 2, -finalDrawHeight / 2, finalDrawWidth, finalDrawHeight);
               
-              // Draw dashed outline around the entire unclipped image bounds
-              ctx.strokeStyle = options?.highlightColor || '#FF6B1A';
-              const dashScale = options?.uiScale && options.uiScale > 0 ? options.uiScale : 1;
-              ctx.lineWidth = 1.5 * dashScale;
-              ctx.setLineDash([4 * dashScale, 4 * dashScale]);
-              ctx.strokeRect(-finalDrawWidth / 2, -finalDrawHeight / 2, finalDrawWidth, finalDrawHeight);
               ctx.restore();
+
+              // World-space box of the photo (frame rotation + photo rotation) for its handles.
+              const frameAngle = ((reg.rotation || 0) * Math.PI) / 180;
+              const photoCenterX = centerX + offsetX * Math.cos(frameAngle) - offsetY * Math.sin(frameAngle);
+              const photoCenterY = centerY + offsetX * Math.sin(frameAngle) + offsetY * Math.cos(frameAngle);
+              cropOverlayBox = {
+                x: photoCenterX - finalDrawWidth / 2, y: photoCenterY - finalDrawHeight / 2,
+                width: finalDrawWidth, height: finalDrawHeight, rotation: (reg.rotation || 0) + rotation,
+              };
             }
 
             if (!hasRenderedShadowBuffer) {
@@ -1230,80 +1236,96 @@ async function renderTemplateFrame(
     const outlineWidth = 2 * uiScale;
     const handleStroke = 2.5 * uiScale;
 
-    // Draw outline and handles ONLY for the currently selected region
-    for (const reg of template.regions) {
-      if (options?.hiddenElements?.includes(reg.id) || reg.hidden) continue;
-      
-      const isSelected = reg.id === options?.selectedNodeId;
-      if (!isSelected) continue; // DO NOT draw dashed border lines for unselected regions!
-
+    const drawHandles = (box: TransformBox, ids: HandleId[], outlineColor: string, dashed = false, rotateBelow = true) => {
+      // Outline follows the layer's rotation.
+      const corners = getHandlePoints(box, ['nw', 'ne', 'se', 'sw'], 0);
       ctx.beginPath();
-      ctx.rect(reg.x, reg.y, reg.width, reg.height);
-      ctx.strokeStyle = activeHighlight;
+      corners.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      ctx.closePath();
+      ctx.strokeStyle = outlineColor;
       ctx.lineWidth = outlineWidth;
-      ctx.setLineDash([]);
+      ctx.setLineDash(dashed ? [5 * uiScale, 4 * uiScale] : []);
       ctx.stroke();
+      ctx.setLineDash([]);
 
-      // Draw circular handles at the 4 corners of selected region only if not locked
-      if (!reg.locked) {
-        ctx.fillStyle = '#3A3A3C';
-        ctx.strokeStyle = activeHighlight;
-        ctx.lineWidth = handleStroke;
-        ctx.setLineDash([]);
-
-        const corners = [
-          { x: reg.x, y: reg.y }, // TL
-          { x: reg.x + reg.width, y: reg.y }, // TR
-          { x: reg.x, y: reg.y + reg.height }, // BL
-          { x: reg.x + reg.width, y: reg.y + reg.height } // BR
-        ];
-
-        for (const corner of corners) {
-          ctx.beginPath();
-          ctx.arc(corner.x, corner.y, handleRadius, 0, Math.PI * 2);
+      const angle = ((box.rotation || 0) * Math.PI) / 180;
+      for (const point of getHandlePoints(box, ids, ROTATE_HANDLE_GAP_PX * uiScale, rotateBelow)) {
+        ctx.save();
+        ctx.translate(point.x, point.y);
+        ctx.rotate(angle);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = outlineColor;
+        ctx.lineWidth = handleStroke * 0.7;
+        ctx.shadowColor = 'rgba(0,0,0,0.35)';
+        ctx.shadowBlur = 4 * uiScale;
+        ctx.beginPath();
+        if (point.id === 'rotate') {
+          ctx.arc(0, 0, handleRadius * 1.5, 0, Math.PI * 2);
           ctx.fill();
+          ctx.shadowColor = 'transparent';
+          ctx.stroke();
+          // Circular arrow glyph
+          const r = handleRadius * 0.75;
+          ctx.beginPath();
+          ctx.arc(0, 0, r, -Math.PI * 0.15, Math.PI * 1.35);
+          ctx.strokeStyle = '#1D1D1F';
+          ctx.lineWidth = 1.6 * uiScale;
+          ctx.stroke();
+          const tipX = r * Math.cos(-Math.PI * 0.15);
+          const tipY = r * Math.sin(-Math.PI * 0.15);
+          ctx.beginPath();
+          ctx.moveTo(tipX + 3 * uiScale, tipY - 1 * uiScale);
+          ctx.lineTo(tipX, tipY);
+          ctx.lineTo(tipX - 0.5 * uiScale, tipY - 3.5 * uiScale);
+          ctx.stroke();
+        } else if (point.id === 'n' || point.id === 's') {
+          ctx.roundRect(-handleRadius * 1.5, -handleRadius * 0.55, handleRadius * 3, handleRadius * 1.1, handleRadius * 0.55);
+          ctx.fill();
+          ctx.shadowColor = 'transparent';
+          ctx.stroke();
+        } else if (point.id === 'e' || point.id === 'w') {
+          ctx.roundRect(-handleRadius * 0.55, -handleRadius * 1.5, handleRadius * 1.1, handleRadius * 3, handleRadius * 0.55);
+          ctx.fill();
+          ctx.shadowColor = 'transparent';
+          ctx.stroke();
+        } else {
+          ctx.arc(0, 0, handleRadius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.shadowColor = 'transparent';
           ctx.stroke();
         }
+        ctx.restore();
       }
-    }
+    };
 
-    // Draw outlines for fixed elements ONLY when selected
-    for (const el of template.fixedElements) {
-      if (options?.hiddenElements?.includes(el.id) || el.hidden) continue;
-
-      const isSelected = el.id === options?.selectedNodeId;
-      if (!isSelected) continue;
-
-      ctx.beginPath();
-      if (el.type === 'shape' && el.shapeType === 'circle') {
-        ctx.arc(el.x, el.y, el.width / 2, 0, Math.PI * 2);
-      } else {
-        ctx.rect(el.x, el.y, el.width, el.height);
+    // Photo inside its frame (double-click): handles on the photo itself - corners zoom, the
+    // round handle rotates; the frame keeps its plain outline.
+    if (options?.editingImageRegionId && cropOverlayBox) {
+      const frame = template.regions.find(r => r.id === options.editingImageRegionId);
+      drawHandles(cropOverlayBox, [], '#34C759', true);
+      if (frame) {
+        const frameBox = layerBox(frame, true);
+        const below = rotateHandleFitsBelow(frameBox, template.height, ROTATE_HANDLE_GAP_PX * uiScale);
+        drawHandles(frameBox, ['nw', 'ne', 'se', 'sw', 'rotate'], '#34C759', false, below);
       }
-      ctx.strokeStyle = activeHighlight;
-      ctx.lineWidth = outlineWidth;
-      ctx.setLineDash([]);
-      ctx.stroke();
-
-      // Draw handles only if not locked
-      if (!el.locked) {
-        ctx.fillStyle = '#3A3A3C';
-        ctx.strokeStyle = activeHighlight;
-        ctx.lineWidth = handleStroke;
-        
-        const corners = [
-          { x: el.x, y: el.y }, // TL
-          { x: el.x + el.width, y: el.y }, // TR
-          { x: el.x, y: el.y + el.height }, // BL
-          { x: el.x + el.width, y: el.y + el.height } // BR
-        ];
-
-        for (const corner of corners) {
+    } else {
+      // Outline and handles only for the selected layer; locked layers get the outline only.
+      for (const reg of template.regions) {
+        if (options?.hiddenElements?.includes(reg.id) || reg.hidden) continue;
+        if (reg.id !== options?.selectedNodeId) continue;
+        drawHandles(layerBox(reg, true), reg.locked ? [] : handlesForLayer(reg, true), activeHighlight);
+      }
+      for (const el of template.fixedElements) {
+        if (options?.hiddenElements?.includes(el.id) || el.hidden) continue;
+        if (el.id !== options?.selectedNodeId) continue;
+        if (el.type === 'shape' && el.shapeType === 'circle') {
           ctx.beginPath();
-          ctx.arc(corner.x, corner.y, handleRadius, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.arc(el.x, el.y, el.width / 2, 0, Math.PI * 2);
+          ctx.strokeStyle = activeHighlight;
+          ctx.lineWidth = outlineWidth;
           ctx.stroke();
         }
+        drawHandles(layerBox(el, false), el.locked ? [] : handlesForLayer(el, false), activeHighlight);
       }
     }
 

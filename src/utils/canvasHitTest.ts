@@ -1,4 +1,5 @@
 import type { Region, FixedElement } from '../types';
+import { pointInBox } from './transformHandles';
 
 export interface HitTestResult {
   id: string;
@@ -49,7 +50,8 @@ export function findTopmostUnlockedElement(
 
     if (node.isRegion) {
       const reg = el as Region;
-      if (x >= reg.x && x <= reg.x + reg.width && y >= reg.y && y <= reg.y + reg.height) {
+      // Rotated layers are hit where they are drawn, not where their unrotated box would be.
+      if (pointInBox(reg, x, y)) {
         return { id: reg.id, type: 'region', item: reg };
       }
     } else {
@@ -60,7 +62,7 @@ export function findTopmostUnlockedElement(
           return { id: fixed.id, type: 'fixed', item: fixed };
         }
       } else {
-        if (x >= fixed.x && x <= fixed.x + fixed.width && y >= fixed.y && y <= fixed.y + fixed.height) {
+        if (pointInBox(fixed, x, y)) {
           return { id: fixed.id, type: 'fixed', item: fixed };
         }
       }
