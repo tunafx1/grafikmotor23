@@ -412,6 +412,24 @@ export function fitTextToBox(ctx: CanvasRenderingContext2D, text: string, width:
   return { fontSize: minSize, lines: broken.lines, overflow: count * minSize * lineHeight > availableHeight + 0.5 };
 }
 
+let measureCanvas: HTMLCanvasElement | null = null;
+/**
+ * Height a text block needs at its own font size inside `width` (no shrinking), used to grow
+ * a text box when the user makes the text bigger instead of letting auto-fit shrink it back.
+ */
+export function measureTextHeight(text: string, width: number, style: TextStyle): number {
+  if (typeof document === 'undefined' || !text) return 0;
+  measureCanvas = measureCanvas || document.createElement('canvas');
+  const ctx = measureCanvas.getContext('2d');
+  if (!ctx) return 0;
+  const tokens: LaidToken[] = tokenizeSpans(parseMarkdownText(text));
+  const size = style.fontSize || 24;
+  const lineHeight = style.lineHeight || 1.2;
+  const { lines } = layoutTextLines(ctx, tokens, style, size, Math.max(1, width), true);
+  const count = lines.length;
+  return count === 0 ? 0 : Math.max(count * size * lineHeight, (count - 1) * size * lineHeight + size);
+}
+
 // Deep wrap text that supports markdown formatting
 export function drawFormattedText(
   ctx: CanvasRenderingContext2D,
@@ -1313,7 +1331,8 @@ async function renderTemplateFrame(
       for (const reg of template.regions) {
         if (options?.hiddenElements?.includes(reg.id) || reg.hidden) continue;
         if (reg.id !== options?.selectedNodeId) continue;
-        drawHandles(layerBox(reg, true), reg.locked ? [] : handlesForLayer(reg, true), activeHighlight);
+        const regBox = layerBox(reg, true);
+        drawHandles(regBox, reg.locked ? [] : handlesForLayer(reg, true), activeHighlight, false, rotateHandleFitsBelow(regBox, template.height, ROTATE_HANDLE_GAP_PX * uiScale));
       }
       for (const el of template.fixedElements) {
         if (options?.hiddenElements?.includes(el.id) || el.hidden) continue;
@@ -1325,7 +1344,8 @@ async function renderTemplateFrame(
           ctx.lineWidth = outlineWidth;
           ctx.stroke();
         }
-        drawHandles(layerBox(el, false), el.locked ? [] : handlesForLayer(el, false), activeHighlight);
+        const elBox = layerBox(el, false);
+        drawHandles(elBox, el.locked ? [] : handlesForLayer(el, false), activeHighlight, false, rotateHandleFitsBelow(elBox, template.height, ROTATE_HANDLE_GAP_PX * uiScale));
       }
     }
 

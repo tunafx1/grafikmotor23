@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getHandlePoints, hitHandle, pointInBox, resizeFromHandle, rotationFromPointer, toWorld, cursorForHandle } from '../src/utils/transformHandles';
+import { snapRotation, getHandlePoints, hitHandle, pointInBox, resizeFromHandle, rotationFromPointer, toWorld, cursorForHandle } from '../src/utils/transformHandles';
 
 const near = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
@@ -50,7 +50,12 @@ test('rotation handle angle, snapping and Shift steps', () => {
   const c = { x: 0, y: 0 };
   assert.equal(rotationFromPointer(c, 0, 100), 0);
   assert.equal(rotationFromPointer(c, -100, 0), 90);
-  assert.equal(rotationFromPointer(c, -100, 3), 90); // snaps
+  assert.equal(rotationFromPointer(c, -100, 2), 90); // snaps when very close to straight
+  // Every other angle must stay reachable (no wide snap zones).
+  for (const deg of [40, 43, 47, 50, 88, 92, 3, -3]) {
+    const t = ((deg + 90) * Math.PI) / 180;
+    assert.equal(rotationFromPointer(c, 100 * Math.cos(t), 100 * Math.sin(t)), deg);
+  }
   assert.equal(rotationFromPointer(c, -100, 30, { step: 15 }), 75);
 });
 
@@ -58,4 +63,12 @@ test('resize cursor turns with the box', () => {
   assert.equal(cursorForHandle('e'), 'ew-resize');
   assert.equal(cursorForHandle('e', 90), 'ns-resize');
   assert.equal(cursorForHandle('rotate'), 'grab');
+});
+
+test('snapRotation keeps fine angles and Shift steps', () => {
+  assert.equal(snapRotation(44.5), 45);
+  assert.equal(snapRotation(44), 44);
+  assert.equal(snapRotation(1), 0);
+  assert.equal(snapRotation(2.5), 2.5);
+  assert.equal(snapRotation(37, { step: 15 }), 30);
 });

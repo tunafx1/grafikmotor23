@@ -133,13 +133,7 @@ export function resizeFromHandle(start: TransformBox, handle: Exclude<HandleId, 
  * Snaps to 0/45/90/... when within `snap` degrees; `step` (e.g. 15 with Shift) rounds instead.
  */
 export function rotationFromPointer(center: { x: number; y: number }, px: number, py: number, options: { snap?: number; step?: number } = {}) {
-  let deg = (Math.atan2(py - center.y, px - center.x) * 180) / Math.PI - 90;
-  deg = ((((deg + 180) % 360) + 360) % 360) - 180;
-  if (options.step) return normalize(Math.round(deg / options.step) * options.step);
-  const snap = options.snap ?? 4;
-  const nearest = Math.round(deg / 45) * 45;
-  if (Math.abs(deg - nearest) <= snap) deg = nearest;
-  return normalize(Math.round(deg * 2) / 2);
+  return snapRotation((Math.atan2(py - center.y, px - center.x) * 180) / Math.PI - 90, options);
 }
 
 function normalize(deg: number) {
@@ -194,10 +188,16 @@ export function pointerAngle(center: { x: number; y: number }, px: number, py: n
   return (Math.atan2(py - center.y, px - center.x) * 180) / Math.PI;
 }
 
-/** Snap an angle to multiples of 45° when close, or to `step` increments (Shift). */
+/**
+ * Gentle snapping so every angle stays reachable: straight angles (0/90/180/270) catch within
+ * `snap` degrees (default 1.5), diagonals within a third of that. `step` (Shift) rounds instead.
+ */
 export function snapRotation(deg: number, options: { snap?: number; step?: number } = {}) {
   if (options.step) return normalize(Math.round(deg / options.step) * options.step);
-  const snap = options.snap ?? 4;
-  const nearest = Math.round(deg / 45) * 45;
-  return normalize(Math.abs(deg - nearest) <= snap ? nearest : Math.round(deg * 2) / 2);
+  const snap = options.snap ?? 1.5;
+  const quarter = Math.round(deg / 90) * 90;
+  if (Math.abs(deg - quarter) <= snap) return normalize(quarter);
+  const diagonal = Math.round(deg / 45) * 45;
+  if (Math.abs(deg - diagonal) <= snap / 3) return normalize(diagonal);
+  return normalize(Math.round(deg * 2) / 2);
 }

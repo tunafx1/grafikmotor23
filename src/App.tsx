@@ -89,7 +89,7 @@ import { DesignTemplate, TextStyle, Region, FixedElement, GraphicData, TemplateP
 import { computeCoverPlacement, normalizeRotation } from './utils/imageCover';
 import { CORNER_HANDLES, cursorForHandle, handlesForLayer, hitHandle, layerBox, pointerAngle, pointInBox, resizeFromHandle, rotateHandleFitsBelow, rotationFromPointer, ROTATE_HANDLE_GAP_PX, snapRotation, type HandleId, type TransformBox } from './utils/transformHandles';
 import { TEMPLATE_PRESETS } from './presets';
-import { renderTemplateToCanvas } from './canvasRenderer';
+import { measureTextHeight, renderTemplateToCanvas } from './canvasRenderer';
 import { isMediaVideo, extractVideoSnapshot, createSequenceMediaItem } from './utils/mediaUtils';
 import { isImageFile, normalizeImageFile } from './utils/heicUtils';
 import { WorkspaceHeader } from './components/WorkspaceHeader';
@@ -773,6 +773,8 @@ export default function App() {
     startRotation?: number;
   } | null>(null);
   const [canvasCursor, setCanvasCursor] = useState<string>('default');
+  // Live angle shown next to the pointer while rotating.
+  const [rotationBadge, setRotationBadge] = useState<{ clientX: number; clientY: number; angle: number } | null>(null);
   // Cache loaded <img> elements by URL so image-pan clamp math doesn't allocate a
   // fresh Image() on every pointermove while the user drags.
   const panImageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -2872,7 +2874,26 @@ export default function App() {
     });
   };
 
+  /**
+   * Bigger text should look bigger: when the font size goes up and the text no longer fits,
+   * grow the box (keeping its top) instead of letting auto-fit shrink the text back.
+   */
+  const textBoxGrowthFor = (regionId: string, nextFontSize: number): Partial<Region> => {
+    const region = (editingTemplate.regions || []).find(r => r.id === regionId);
+    if (!region || region.type !== 'text' || !region.textStyle) return {};
+    if (nextFontSize <= (region.textStyle.fontSize || 0)) return {};
+    const text = (activePageData.dynamicTexts?.[regionId] ?? region.placeholderText ?? '') as string;
+    const needed = Math.ceil(measureTextHeight(text, region.width, { ...region.textStyle, fontSize: nextFontSize }) + nextFontSize * 0.15);
+    if (!needed || needed <= region.height) return {};
+    const height = Math.min(needed, currentTemplate.height);
+    const y = region.y + height > currentTemplate.height ? Math.max(0, currentTemplate.height - height) : region.y;
+    return { height, y };
+  };
+
   const handleWorkRegionChange = (regionId: string, updates: Partial<Region>) => {
+    if (updates.textStyle?.fontSize && !('height' in updates)) {
+      updates = { ...updates, ...textBoxGrowthFor(regionId, updates.textStyle.fontSize) };
+    }
     updateWorkPages(page => ({
       ...page,
       regions: page.regions.map((node: Region) => node.id === regionId ? { ...node, ...updates } : node)
@@ -3139,6 +3160,10 @@ export default function App() {
   };
 
   const handleRegionTextStyleChange = (regionId: string, prop: keyof TextStyle, value: any) => {
+    if (prop === 'fontSize') {
+      const growth = textBoxGrowthFor(regionId, Number(value));
+      if (growth.height) handleRegionPropertiesChange(regionId, growth);
+    }
     if (generatedPages.length > 0) {
       setGeneratedPages(prev => prev.map((page, idx) => idx === activeGeneratedPageIndex ? {
         ...page,
@@ -4566,7 +4591,7 @@ export default function App() {
     // Handles of the selected layer: corners scale (text grows with them), sides change one
     // dimension, the round handle under the layer rotates it.
     const target = getSelectedTransformTarget();
-    const handle = target && target.handles.length ? hitHandle(target.box, x, y, target.handles, hitRadius, rotateGap) : null;
+    const handle = target && target.handles.length ? hitHandle(target.box, x, y, target.handles, hitRadius, rotateGap, rotateHandleFitsBelow(target.box, currentTemplate.height, rotateGap)) : null;
     if (target && handle) {
       const isCircle = target.type === 'fixed' && (target.el as FixedElement).type === 'shape' && (target.el as FixedElement).shapeType === 'circle';
       dragStartRef.current = {
@@ -4577,6 +4602,8 @@ export default function App() {
         mouseStartX: x,
         mouseStartY: y,
         mode: handle === 'rotate' ? 'rotate' : 'resize',
+        startAngle: pointerAngle({ x: target.box.x + target.box.width / 2, y: target.box.y + target.box.height / 2 }, x, y),
+        startRotation: target.box.rotation || 0,
         handle,
         startBox: target.box,
         startFontSize: (target.el as any).textStyle?.fontSize,
@@ -4621,6 +4648,8 @@ export default function App() {
   };
 
   const handleCanvasPointerMove = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
+    // While a mouse drag is running, the window listener drives it (so it keeps working outside the canvas).
+    if (isDragging && !('touches' in e) && 'nativeEvent' in e) return;
     // Two-finger pinch-to-zoom in crop mode
     if ('touches' in e && e.touches.length === 2 && editingImageRegionId && pinchCropRef.current) {
       const t1 = e.touches[0];
@@ -4633,7 +4662,7 @@ export default function App() {
         const angle = Math.atan2(t2.clientY - t1.clientY, t2.clientX - t1.clientX);
         let rotation = normalizeRotation(pinchCropRef.current.startRotation + ((angle - pinchCropRef.current.startAngle) * 180) / Math.PI);
         const nearestQuarter = Math.round(rotation / 90) * 90;
-        if (Math.abs(rotation - nearestQuarter) < 4) rotation = normalizeRotation(nearestQuarter);
+        if (Math.abs(rotation - nearestQuarter) < 1.5) rotation = normalizeRotation(nearestQuarter);
         updateActiveImageProps(editingImageRegionId, { scale: newScale, rotation: Math.round(rotation * 2) / 2 });
       }
       return;
@@ -4675,7 +4704,8 @@ export default function App() {
           cursor = h ? cursorForHandle(h, frameBox!.rotation) : 'move';
         } else {
           const target = getSelectedTransformTarget();
-          const h = target && target.handles.length ? hitHandle(target.box, hx, hy, target.handles, 14 * unit, ROTATE_HANDLE_GAP_PX * unit) : null;
+          const gap = ROTATE_HANDLE_GAP_PX * unit;
+          const h = target && target.handles.length ? hitHandle(target.box, hx, hy, target.handles, 14 * unit, gap, rotateHandleFitsBelow(target.box, currentTemplate.height, gap)) : null;
           if (h) cursor = cursorForHandle(h, target!.box.rotation);
           else if (findTopmostUnlockedElement(editingTemplate, hx, hy, activeGraphicData.hiddenElements || [])) cursor = 'move';
         }
@@ -4728,7 +4758,9 @@ export default function App() {
         // Relative to where the drag started, so the photo doesn't jump to the handle's angle.
         const shift = !('touches' in e) && (e as React.MouseEvent).shiftKey;
         const delta = pointerAngle({ x: ref.pivotX!, y: ref.pivotY! }, x, y) - (ref.startAngle ?? 0);
-        updateActiveImageProp(ref.elementId, 'rotation', snapRotation((ref.startRotation ?? 0) + delta, { step: shift ? 15 : undefined }));
+        const rotation = snapRotation((ref.startRotation ?? 0) + delta, { step: shift ? 15 : undefined });
+        updateActiveImageProp(ref.elementId, 'rotation', rotation);
+        setRotationBadge({ clientX, clientY, angle: rotation });
       }
     } else if ((dragStartRef.current.mode === 'resize' || dragStartRef.current.mode === 'rotate') && dragStartRef.current.startBox && dragStartRef.current.handle) {
       const ref = dragStartRef.current;
@@ -4745,9 +4777,12 @@ export default function App() {
         : handleFixedElementPropertiesChange(ref.elementId, updates as Partial<FixedElement>);
 
       if (ref.mode === 'rotate') {
+        // Relative to the grab point: no jump when the handle isn't grabbed dead centre.
         const center = { x: ref.startBox!.x + ref.startBox!.width / 2, y: ref.startBox!.y + ref.startBox!.height / 2 };
         const shift = !('touches' in e) && (e as React.MouseEvent).shiftKey;
-        apply({ rotation: rotationFromPointer(center, x, y, { step: shift ? 15 : undefined }) });
+        const rotation = snapRotation((ref.startRotation ?? 0) + pointerAngle(center, x, y) - (ref.startAngle ?? 0), { step: shift ? 15 : undefined });
+        apply({ rotation });
+        setRotationBadge({ clientX, clientY, angle: rotation });
       } else {
         const isCorner = CORNER_HANDLES.includes(ref.handle!);
         const { box, factor } = resizeFromHandle(ref.startBox!, ref.handle as Exclude<HandleId, 'rotate'>, x, y, { keepRatioOnCorners: isCorner, minWidth: 20, minHeight: 20 });
@@ -4833,11 +4868,26 @@ export default function App() {
     }
   };
 
+  // Mouse drags (move, resize, rotate, photo zoom) continue when the pointer leaves the canvas,
+  // e.g. to enlarge a photo past the design edge.
+  const pointerHandlersRef = useRef({ move: handleCanvasPointerMove, up: (_e: any) => {} });
+  pointerHandlersRef.current.move = handleCanvasPointerMove;
+  useEffect(() => {
+    if (!isDragging) return;
+    const onMove = (event: MouseEvent) => pointerHandlersRef.current.move(event as any);
+    // Released over the canvas: its own onMouseUp handles it.
+    const onUp = (event: MouseEvent) => { if (event.target !== canvasRef.current) pointerHandlersRef.current.up(event as any); };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+  }, [isDragging]);
+
   // Touch screens have no double-click event, so double-tap is detected manually:
   // two touchend events on roughly the same spot within 300ms count as one.
   const lastTapRef = useRef<{ time: number; x: number; y: number; designX?: number; designY?: number } | null>(null);
 
   const handleCanvasPointerUp = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
+    setRotationBadge(null);
     const wasMoved = hasMovedRef.current;
     hasMovedRef.current = false;
     touchStartClientRef.current = null;
@@ -4894,6 +4944,7 @@ export default function App() {
       }
     }
   };
+  pointerHandlersRef.current.up = handleCanvasPointerUp;
 
   const handleCanvasDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     handleActivateEditAt(e.clientX, e.clientY);
@@ -5797,7 +5848,7 @@ export default function App() {
                 onMouseDown={handleCanvasPointerDown}
                 onMouseMove={handleCanvasPointerMove}
                 onMouseUp={handleCanvasPointerUp}
-                onMouseLeave={handleCanvasPointerUp}
+                onMouseLeave={() => { if (!isDragging) setCanvasCursor('default'); }}
                 onTouchStart={handleCanvasPointerDown}
                 onTouchMove={handleCanvasPointerMove}
                 onTouchEnd={handleCanvasPointerUp}
@@ -6004,6 +6055,15 @@ export default function App() {
             }
           }}
         />}
+
+        {rotationBadge && (
+          <div
+            className="fixed z-[300] pointer-events-none px-2 py-1 rounded-md bg-black/80 text-white text-xs font-mono font-bold shadow-lg"
+            style={{ left: rotationBadge.clientX + 18, top: rotationBadge.clientY + 18 }}
+          >
+            {rotationBadge.angle.toFixed(rotationBadge.angle % 1 ? 1 : 0)}°
+          </div>
+        )}
 
         {/* Floating Export Progress Toast */}
         {(isExporting || isExportingZip) && exportStatusText && (
